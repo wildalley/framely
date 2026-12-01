@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import tarfile
@@ -106,10 +107,59 @@ def find_existing_models(models_dir, goos, goarch):
     for cand in candidates:
         if all((cand / name).is_file() for name in MODEL_FILES):
             return cand
-    raise SystemExit(
-        "Missing PP-OCRv6 ONNX models; pass --models-dir pointing to the folder containing "
-        + ", ".join(MODEL_FILES)
-    )
+    if models_dir:
+        raise SystemExit(
+            "Missing PP-OCRv6 ONNX models; --models-dir must contain " + ", ".join(MODEL_FILES)
+        )
+    return fetch_locked_models()
+
+
+def locked_rapidocr():
+    """Return (version, sha256) of the RapidOCR wheel pinned in workers/ocr/rapidocr.lock."""
+    text = (ROOT / "workers/ocr/rapidocr.lock").read_text(encoding="utf-8")
+    m = re.search(r"^rapidocr==(\S+)\s*\\\s*--hash=sha256:([0-9a-f]{64})", text, re.M)
+    if not m:
+        raise SystemExit("Could not find a hashed rapidocr pin in workers/ocr/rapidocr.lock")
+    return m.group(1), m.group(2)
+
+
+def fetch_locked_models():
+    """Extract the PP-OCRv6 models from the hash-locked RapidOCR wheel (cached under build/)."""
+    version, sha256 = locked_rapidocr()
+    cache = ROOT / f"build/ocr-models/rapidocr-{version}"
+    if all((cache / name).is_file() for name in MODEL_FILES):
+        return cache
+
+    wheel_name = f"rapidocr-{version}-py3-none-any.whl"
+    wheel = ROOT / "build/ocr-models" / wheel_name
+    wheel.parent.mkdir(parents=True, exist_ok=True)
+    if not wheel.is_file() or hashlib.sha256(wheel.read_bytes()).hexdigest() != sha256:
+        with urllib.request.urlopen(f"https://pypi.org/pypi/rapidocr/{version}/json") as resp:
+            meta = json.load(resp)
+        url = next((u["url"] for u in meta["urls"] if u["filename"] == wheel_name), None)
+        if url is None:
+            raise SystemExit(f"{wheel_name} is not published on PyPI")
+        print(f"Downloading {url} ...", flush=True)
+        tmp = wheel.with_suffix(".tmp")
+        urllib.request.urlretrieve(url, tmp)
+        digest = hashlib.sha256(tmp.read_bytes()).hexdigest()
+        if digest != sha256:
+            tmp.unlink()
+            raise SystemExit(f"{wheel_name} sha256 {digest} does not match rapidocr.lock ({sha256})")
+        tmp.replace(wheel)
+
+    staging = cache.with_name(cache.name + ".staging")
+    if staging.exists():
+        shutil.rmtree(staging)
+    staging.mkdir(parents=True)
+    with zipfile.ZipFile(wheel) as zf:
+        for name in MODEL_FILES:
+            with zf.open(f"rapidocr/models/{name}") as src, (staging / name).open("wb") as dst:
+                shutil.copyfileobj(src, dst)
+    if cache.exists():
+        shutil.rmtree(cache)
+    staging.rename(cache)
+    return cache
 
 
 def copy_ort_libs(sdk, dest, goos):
