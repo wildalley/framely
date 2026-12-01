@@ -192,14 +192,14 @@ sudo pacman -U ./framely-0.4.6-1-x86_64.pkg.tar.zst
 
 Mac 发行构建使用 macOS 15 运行器，分别生成 arm64/amd64 DMG，执行 ad-hoc 签名并检查签名；未配置开发者证书与公证。Windows 生成 NSIS 安装程序和完整便携包。Linux 安装包与便携安装使用同一个固定门户应用 ID，升级后授权保留。
 
-目标系统的发行构建先执行 `go tool mygo build -platform <goos>/<goarch> -skip-dmg -skip-notarize`，再执行 `python scripts/package-release.py`。后者会验证版本、组件与真实 OCR，并收集安装包。macOS 还会补齐 MyGo 0.7.4 忽略的 `.dylibs` 目录，重新封装签名，再创建并校验 DMG。Intel macOS 使用仍提供 x86_64 预编译包的 ONNX Runtime 1.23.2，其他平台使用 1.24.4。
+目标系统的发行构建先执行 `go tool mygo build -platform <goos>/<goarch> -skip-dmg -skip-notarize`，再执行 `python scripts/package-release.py`。后者会验证版本、组件与真实 OCR，并收集安装包。macOS 还会补齐 `.dylibs` 目录，重新封装签名，再创建并校验 DMG。默认通过 `scripts/build-ocr-native.py` 编译零第三方依赖的 Rust 原生 OCR Worker 并打包官方 ONNX Runtime C API 运行时库（支持 `--python-ocr` 回退旧路径）。
 
 ## 安装迁移验证
 
-发行程序和组件实际使用 `framely` / `Framely` 名称，默认安装位置见 README。开发安装 `python scripts/install-local-linux.py` 使用真实二进制 `~/.local/bin/framely` 和 `~/.local/share/framely/workers`，旧命令仅作为链接保留。
+发行程序和组件实际使用 `framely` / `Framely` 名称，默认安装位置见 README。开发安装 `python scripts/install-local-linux.py` 使用真实二进制 `~/.local/bin/framely` 和 `~/.local/share/framely/workers`，旧命令仅作为链接保留，并自动轮转本地备份（最多保留 2 份）。
 
 修改安装规则时先运行 `Build MyGo native preview` 的 `installers_only=true` 手动模式。该模式只构建主程序与实际安装器，在 Windows 检查旧注册表目录、自定义目录、快捷方式和禁用自启动的迁移，以及重复安装和卸载；Linux 检查 deb 内容、便携版首次安装、旧便携/开发安装迁移和卸载；macOS 检查应用包与可执行文件。三端运行配置迁移回归后，再启动完整组件发布构建。
 
-## 2026-11-12 性能与内存检查
+## 性能与内存说明
 
-当前源码已减少长截图侧栏缓存和缩略图采样的临时分配；80 次软件图片生命周期与 120 次 Linux 原生窗口循环未见持续资源增长。验证不覆盖数小时硬件录屏或其他平台的真实桌面场景。具体测量与复现命令见 [检查报告](AUDIT_2026-11-12.md)，本轮功能改动见 [v0.4.3 发布说明](releases/v0.4.3.md)。
+当前源码已减少长截图侧栏缓存和缩略图采样的临时分配，编辑器马赛克改为按需懒加载、剪贴板复制改用高速 PNG 编码并加入手绘路径缓存；80 次软件图片生命周期与 120 次 Linux 原生窗口循环未见持续资源增长。验证不覆盖数小时硬件录屏或其他平台的真实桌面场景，详细记录见 [改进记录](../IMPROVEMENTS.md)。

@@ -14,7 +14,7 @@ Framely is an open-source desktop tool for screenshots, annotations, image pinni
 
 ![Framely 原生截图编辑器，画布使用生成的示例内容](docs/images/framely.png)
 
-**v0.4.8** 改进翻译取消与错误恢复、GIF 画面选段、OCR 连续扫选和键盘操作，修复选区工具栏越界，并加强翻译安全与录屏稳定性。详见 [发布说明](docs/releases/v0.4.8.md) 和 [检查记录](docs/AUDIT_2026-11-16.md)。
+**v0.4.8** 改进翻译取消与错误恢复、GIF 画面选段、OCR 连续扫选和键盘操作，修复选区工具栏越界，并加强翻译安全与录屏稳定性。详见 [发布说明](docs/releases/v0.4.8.md) 和 [更新日志](CHANGELOG.md)。
 
 ## 功能
 
@@ -24,7 +24,7 @@ Framely is an open-source desktop tool for screenshots, annotations, image pinni
 | 标注 | 画笔、荧光笔、矩形、椭圆、箭头、文字与马赛克；支持颜色、粗细、透明度、圆角及撤销重做。 |
 | 钉图 | 图片置顶显示，拖动移动、滚轮缩放；悬停或 Tab 聚焦显示操作栏，小图可用 Shift+F10 打开菜单，双击回到编辑。 |
 | 长截图 | Windows / Linux 支持滚动拼接、暂停、撤回与完成；自动滚动取决于系统授权能力。 |
-| 录屏 | 沿用截图选区或上次录制区域，支持 30/60 fps 无声 MP4、暂停与继续，以及视频转 GIF。 |
+| 录屏 | 沿用截图选区或上次录制区域，支持 30/60 fps MP4、暂停与继续，以及视频转 GIF。Linux 支持录制系统播放声和麦克风。 |
 | 离线取字 | 内置中英文 OCR 模型；长图分块识别，支持中文分词、单字选择、拖动选词、边缘自动滚动和组合复制。 |
 | 翻译 | 取字后对照原文与译文；可取消，重试及失败保留旧译文；支持按需下载的离线中英模型，以及使用个人密钥的在线翻译服务。 |
 | 取色 | 放大镜查看像素与颜色，复制 `#RRGGBB`；Windows / Linux 可使用独立取色器。 |
@@ -67,7 +67,7 @@ Framely is an open-source desktop tool for screenshots, annotations, image pinni
 | Arch Linux | `/usr/lib/framely/framely` |
 | Linux 便携安装 | `~/.local/framely.app/framely` |
 
-从早期 ScreenPin 版本升级时，配置会迁移到 Framely 目录，旧命令保留兼容入口。请完整更新应用和配套组件；迁移行为详见 [v0.4.2 发布说明](docs/releases/v0.4.2.md)。
+从早期 ScreenPin 版本升级时，配置会迁移到 Framely 目录，旧命令保留兼容入口。请完整更新应用和配套组件；迁移历史见 [更新日志](CHANGELOG.md)。
 
 ## 快速使用
 
@@ -112,33 +112,34 @@ Linux Wayland 的截图、屏幕共享和快捷键由系统分别授权。niri �
 | Windows | 长截图使用 Windows Graphics Capture，要求 Windows 10 1903+；浮动控制窗口排除采集需要 Windows 10 2004+。 |
 | macOS | 要求 macOS 15+；暂不支持长截图、独立取色器和重复上次区域。 |
 
-Windows / macOS 安装包暂未配置正式开发者签名与公证。多屏、HiDPI、系统共享授权和硬件编码仍可能因桌面环境或设备而异；已验证范围见 [发布说明](docs/releases/v0.4.0.md)、[录屏说明](docs/RECORDING.md) 与 [资源检查](docs/AUDIT_2026-11-12.md)。
+Windows / macOS 安装包暂未配置正式开发者签名与公证。多屏、HiDPI、系统共享授权和硬件编码仍可能因桌面环境或设备而异；已验证范围见 [录屏说明](docs/RECORDING.md) 与 [更新日志](CHANGELOG.md)。
 
 ## 技术栈
 
 | 层次 | 实现 |
 | --- | --- |
-| 应用与界面 | Go + [MyGo](https://github.com/egoist/mygo) 原生 UI，负责窗口、托盘、快捷键和图片编辑。 |
+| 应用与界面 | Go + [MyGo](https://github.com/egoist/mygo) 原生 UI，底部一体化编辑栏、侧栏设置与双纯中性配色（原生系统蓝 / 极致石墨灰）。 |
 | 屏幕采集 | 平台原生组件：Linux PipeWire / XDG Desktop Portal、Windows Graphics Capture、macOS ScreenCaptureKit。 |
 | 录屏与 GIF | 原生媒体组件与精简 LGPL FFmpeg。 |
-| 离线 OCR | Python 工作进程、RapidOCR、PP-OCRv6-small 与 ONNX Runtime，运行时随发行包打包。 |
-| 离线翻译 | Marian / OPUS-MT 中英模型、ONNX Runtime 与 SentencePiece。 |
+| 离线 OCR | 原生 Rust 工作进程（`workers/ocr-native`）+ 官方 ONNX Runtime C API 与 PP-OCRv6-small 模型，零 Python / OpenCV 依赖。 |
+| 离线翻译 | Marian / OPUS-MT 中英模型、ONNX Runtime C API 与纯 Rust SentencePiece 分词器。 |
 
-核心依赖版本以 [`go.mod`](go.mod)、[`workers/ocr/requirements.txt`](workers/ocr/requirements.txt) 和 [`workers/ocr/rapidocr.in`](workers/ocr/rapidocr.in) 为准。
+核心依赖版本以 [`go.mod`](go.mod)、[`workers/ocr-native/Cargo.toml`](workers/ocr-native/Cargo.toml) 和 [`scripts/build-ocr-native.py`](scripts/build-ocr-native.py) 为准。
 
 ## 开发与构建
 
-需要 **Go 1.27.3+**。完整发行包还需要 `uv`，构建脚本会准备 Python 3.12 环境和组件依赖；各平台原生组件需在对应系统构建。
+需要 **Go 1.27.3+** 与 **Rust（cargo）** 工具链，用于构建主程序和原生离线 OCR / 翻译组件；各平台原生采集与媒体组件需在对应系统构建。
 
 ```bash
 git clone https://github.com/wildalley/framely.git
 cd framely
 
-# Go 测试与静态检查
+# Go / Rust 测试与静态检查
 go test -race ./...
 go vet ./...
+cargo test --manifest-path workers/ocr-native/Cargo.toml
 
-# 构建当前平台的采集、媒体与离线 OCR 组件
+# 构建当前平台的原生 OCR（Rust + ONNX Runtime C API）、采集与媒体组件
 python3 scripts/build-components.py
 
 # Linux x64 完整包示例
@@ -162,7 +163,6 @@ Linux 需要 C 编译器、`pkg-config`、PipeWire / VAAPI 开发库；媒体构
 - [使用与开发说明](docs/NATIVE.md)：平台配置、快捷键、构建和集成测试。
 - [OCR 流程](docs/OCR_WORKFLOW.md)：取字交互、模型复用和长图处理。
 - [录屏说明](docs/RECORDING.md)：采集、编码、GIF、依赖及验证范围。
-- [资源与性能检查](docs/AUDIT_2026-11-12.md)：预览优化、内存回收测试与平台验证范围。
 - [更新日志](CHANGELOG.md) · [改进记录](IMPROVEMENTS.md)。
 - [图标与品牌](docs/BRAND.md)：SVG 母版、生成方式和设计来源。
 
