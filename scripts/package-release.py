@@ -69,6 +69,23 @@ def verify_ocr_resources(resources):
     manifest = json.loads((worker / "manifest.json").read_text(encoding="utf-8"))
     if not manifest.get("offline") or manifest.get("protocol") != 2:
         raise ValueError("Offline OCR protocol 2 runtime is required")
+    if manifest.get("engine") == "native-rust-ort":
+        suffix = ".exe" if platform.system() == "Windows" else ""
+        exe = worker / ("framely-ocr" + suffix)
+        if not exe.is_file():
+            raise ValueError("Missing native framely-ocr binary")
+        if hashlib.sha256(exe.read_bytes()).hexdigest() != manifest.get("worker_sha256"):
+            raise ValueError("Native OCR binary checksum mismatch")
+        for lib in manifest.get("ort_libraries", []):
+            if not (worker / lib).is_file():
+                raise ValueError(f"Missing ONNX Runtime library: {lib}")
+        for name, expected in manifest.get("model_sha256", {}).items():
+            model_path = worker / "models" / name
+            if not model_path.is_file() or hashlib.sha256(model_path.read_bytes()).hexdigest() != expected:
+                raise ValueError(f"OCR model missing or checksum mismatch: {name}")
+        if not (worker / "licenses/LICENSE.jieba").is_file():
+            raise ValueError("Missing segmentation dictionary license")
+        return
     for name in ("requirements.lock", "rapidocr.lock"):
         expected = hashlib.sha256((ROOT / "workers/ocr" / name).read_bytes()).hexdigest()
         if manifest.get("dependency_locks", {}).get(name) != expected:

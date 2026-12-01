@@ -1,0 +1,12 @@
+[package]
+name = "framely-ocr"
+version = "0.5.0"
+edition = "2021"
+description = "Framely native offline OCR (PP-OCRv6) and translation (OPUS-MT) worker powered by ONNX Runtime C API"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

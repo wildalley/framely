@@ -1,4 +1,5 @@
 build
+workers/ocr-native/target/
 __pycache__/
 resources/linux-*/workers/
 resources/windows-*/workers/
