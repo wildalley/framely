@@ -234,7 +234,7 @@ fn is_cjk(c: char) -> bool {
 }
 
 /// Remove spurious spaces adjacent to CJK characters and normalize ASCII
-/// punctuation to full-width Chinese punctuation (matches worker.py).
+/// punctuation to full-width Chinese punctuation (matches the former Python worker).
 pub fn tidy_chinese(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());

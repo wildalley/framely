@@ -8,8 +8,3 @@ updates:
     directory: /
     schedule:
       interval: weekly
-  - package-ecosystem: pip
-    directory: /workers/ocr
-    schedule:
-      interval: weekly
-    # Updating source pins also requires regenerating both hash lockfiles.

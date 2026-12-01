@@ -97,7 +97,7 @@ v0.4.3 会识别左右固定侧栏：正文继续滚动拼接，侧栏原图只�
 
 关闭来源图片、关闭识别窗口或点击取消会终止当前 OCR。识别超时为 3 分钟（包含排队），输入最多 3200 万像素，输出最多 20000 行、2 MiB 文字。全局仅一个模型进程，连续识别复用模型，空闲 45 秒、取消、错误或程序退出时回收进程。UI 仅保留文字，分词词典按需加载。
 
-完整 Windows/Linux/macOS 包附带 RapidOCR 3.9.2、PP-OCRv6-small ONNX CPU 模型和独立运行时，不需要安装 Python，不上传截图、不在运行时下载模型。长图分块识别，仅对跨块且有文本重叠的片段去重合并，同行独立表格单元格保持分开；复杂多栏排版和表格暂不重建文档结构。当前实现和实测见 [OCR 流程说明](OCR_WORKFLOW.md)。
+完整 Windows/Linux/macOS 包附带原生 Rust OCR Worker、官方 ONNX Runtime 运行时库和 PP-OCRv6-small ONNX CPU 模型，不需要安装 Python，不上传截图、不在运行时下载模型。长图分块识别，仅对跨块且有文本重叠的片段去重合并，同行独立表格单元格保持分开；复杂多栏排版和表格暂不重建文档结构。当前实现和实测见 [OCR 流程说明](OCR_WORKFLOW.md)。
 
 ## 区域录屏
 
@@ -132,7 +132,7 @@ WebP 编码使用 `github.com/gen2brain/webp`，无需 CGo；系统 libwebp 不�
 
 仅排查 GitHub runner 的 Linux 依赖安装时，可运行 `gh workflow run build-native.yml --ref <分支> -f linux_deps_only=true`。该模式只检查 Ubuntu 软件源和依赖，跳过应用、OCR/媒体组件及安装包构建。
 
-先在目标 Windows/Linux/macOS 上构建组件（不能用 Linux 产物充当 Windows 组件）。构建机需要 `uv`；脚本创建隔离的 Python 3.12 环境并下载依赖，最终使用者无需 Python。Linux 需要 C 编译器、pkg-config、PipeWire 开发头文件；Windows 需要 Visual Studio 的 x64 Native Tools 环境和含 C++/WinRT 的 Windows SDK。
+先在目标 Windows/Linux/macOS 上构建组件（不能用 Linux 产物充当 Windows 组件）。构建机需要 Python 3（运行构建脚本）和 Rust 工具链（`cargo`）；脚本按目标平台下载官方 ONNX Runtime NuGet 包与按哈希固定的 PP-OCRv6 模型，最终使用者无需 Python。Intel macOS 使用 ONNX Runtime 1.23.2（官方此后不再提供 osx-x64 二进制），其余平台使用 1.31.1。Linux 需要 C 编译器、pkg-config、PipeWire 开发头文件；Windows 需要 Visual Studio 的 x64 Native Tools 环境和含 C++/WinRT 的 Windows SDK。
 
 ```bash
 python scripts/build-components.py
@@ -145,7 +145,7 @@ OCR 和长截图采集组件均需要 protocol 2。OCR 使用有长度边界的 
 
 组件只从应用旁的 workers、macOS Resources 或用户安装目录查找，不再扫描当前工作目录及祖先目录。开发时设置 `SCREENPIN_COMPONENTS_DIR` 为 `resources/<goos>-<goarch>/workers` 的绝对路径；该覆盖是唯一查找目录，缺失时直接报错，不会混用旧安装组件。OCR 集成测试在没有显式覆盖时会使用测试仓库的构建目录。
 
-OCR 构建使用 `uv pip sync --require-hashes --only-binary :all:` 和两个跨平台锁文件，包含 Windows/macOS 专用依赖，清除旧环境的多余包。修改版本后用锁文件头部的命令重新生成，提交来源文件和锁文件；RapidOCR 单独锁定，完整依赖中用 headless OpenCV 替代其 GUI 包。包内包含 Python 分发依赖的 `sbom.cdx.json`，manifest 记录源码和锁文件哈希；这份清单不覆盖所有系统库、模型和 Go 主程序。Actions 已固定到完整提交 SHA，并提供每周 Go/Python 漏洞扫描与 Dependabot 更新配置。
+OCR Worker 零第三方 Crate 依赖；ONNX Runtime 版本固定在 `scripts/build-ocr-native.py`，模型取自按 sha256 固定的 RapidOCR wheel。组件 manifest 记录 Worker、ONNX Runtime 库与模型的哈希，发布打包时逐一校验；这份清单不覆盖系统库和 Go 主程序。Actions 已固定到完整提交 SHA，并提供每周 Go 漏洞扫描与 Dependabot 更新配置。
 
 普通图片、截图解码与 OCR 统一限制为 32 MP、最长边 32768；采集屏幕仍保留 16384 边长限制，长图拼接保留更低的 24 MP / 30000px 限制。文件和门户读取上限为 220 MiB，先检查图片头再解码。多窗口图片共用 512 MiB 的估算预算（每像素 13 字节加固定开销），加载失败、窗口关闭与后台任务结束会释放。长截图开始滚动前按最大拼接尺寸预留结果额度，完成后按实际尺寸缩减；预算不足会在开始前提示，取消会归还预留。它不是整个进程的 RSS/GPU 硬上限，采集流、编码数据、历史和 OCR 子进程另有生命周期。每个窗口的撤销/重做历史最多 80 步、保守估算 32 MiB，当前文档内容不会因历史裁剪被删除。
 
@@ -192,7 +192,7 @@ sudo pacman -U ./framely-0.4.6-1-x86_64.pkg.tar.zst
 
 Mac 发行构建使用 macOS 15 运行器，分别生成 arm64/amd64 DMG，执行 ad-hoc 签名并检查签名；未配置开发者证书与公证。Windows 生成 NSIS 安装程序和完整便携包。Linux 安装包与便携安装使用同一个固定门户应用 ID，升级后授权保留。
 
-目标系统的发行构建先执行 `go tool mygo build -platform <goos>/<goarch> -skip-dmg -skip-notarize`，再执行 `python scripts/package-release.py`。后者会验证版本、组件与真实 OCR，并收集安装包。macOS 还会补齐 `.dylibs` 目录，重新封装签名，再创建并校验 DMG。默认通过 `scripts/build-ocr-native.py` 编译零第三方依赖的 Rust 原生 OCR Worker 并打包官方 ONNX Runtime C API 运行时库（支持 `--python-ocr` 回退旧路径）。
+目标系统的发行构建先执行 `go tool mygo build -platform <goos>/<goarch> -skip-dmg -skip-notarize`，再执行 `python scripts/package-release.py`。后者会验证版本、组件与真实 OCR，并收集安装包。macOS 还会补齐 `.dylibs` 目录，重新封装签名，再创建并校验 DMG。默认通过 `scripts/build-ocr-native.py` 编译零第三方依赖的 Rust 原生 OCR Worker 并打包官方 ONNX Runtime C API 运行时库。
 
 ## 安装迁移验证
 

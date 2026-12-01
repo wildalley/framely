@@ -11,7 +11,6 @@ import json
 import os
 from pathlib import Path
 import platform
-import re
 import shutil
 import subprocess
 import tarfile
@@ -30,6 +29,10 @@ NUGET_RIDS = {
     ("darwin", "arm64"): "osx-arm64",
     ("darwin", "amd64"): "osx-x64",
 }
+
+# PP-OCRv6-small models are taken from the RapidOCR wheel, pinned by hash.
+RAPIDOCR_VERSION = "3.10.0"
+RAPIDOCR_WHEEL_SHA256 = "2fc34e26cd0f48514804a94f8832283039c7334076bff60768b1fed9ad068050"
 
 MODEL_FILES = (
     "PP-OCRv6_det_small.onnx",
@@ -101,11 +104,7 @@ def find_existing_models(models_dir, goos, goarch):
     candidates = []
     if models_dir:
         candidates.append(Path(models_dir))
-    base = ROOT / f"resources/{goos}-{goarch}/workers/framely-ocr"
-    candidates.extend([
-        base / "models",
-        base / "_internal/rapidocr/models",
-    ])
+    candidates.append(ROOT / f"resources/{goos}-{goarch}/workers/framely-ocr/models")
     for cand in candidates:
         if all((cand / name).is_file() for name in MODEL_FILES):
             return cand
@@ -116,18 +115,9 @@ def find_existing_models(models_dir, goos, goarch):
     return fetch_locked_models()
 
 
-def locked_rapidocr():
-    """Return (version, sha256) of the RapidOCR wheel pinned in workers/ocr/rapidocr.lock."""
-    text = (ROOT / "workers/ocr/rapidocr.lock").read_text(encoding="utf-8")
-    m = re.search(r"^rapidocr==(\S+)\s*\\\s*--hash=sha256:([0-9a-f]{64})", text, re.M)
-    if not m:
-        raise SystemExit("Could not find a hashed rapidocr pin in workers/ocr/rapidocr.lock")
-    return m.group(1), m.group(2)
-
-
 def fetch_locked_models():
-    """Extract the PP-OCRv6 models from the hash-locked RapidOCR wheel (cached under build/)."""
-    version, sha256 = locked_rapidocr()
+    """Extract the PP-OCRv6 models from the hash-pinned RapidOCR wheel (cached under build/)."""
+    version, sha256 = RAPIDOCR_VERSION, RAPIDOCR_WHEEL_SHA256
     cache = ROOT / f"build/ocr-models/rapidocr-{version}"
     if all((cache / name).is_file() for name in MODEL_FILES):
         return cache
@@ -147,7 +137,7 @@ def fetch_locked_models():
         digest = hashlib.sha256(tmp.read_bytes()).hexdigest()
         if digest != sha256:
             tmp.unlink()
-            raise SystemExit(f"{wheel_name} sha256 {digest} does not match rapidocr.lock ({sha256})")
+            raise SystemExit(f"{wheel_name} sha256 {digest} does not match the pinned {sha256}")
         tmp.replace(wheel)
 
     staging = cache.with_name(cache.name + ".staging")

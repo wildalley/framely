@@ -130,14 +130,9 @@ pub fn locate_models_dir() -> Result<PathBuf, String> {
     }
     let exe = std::env::current_exe().map_err(|e| format!("无法定位当前程序路径: {e}"))?;
     let dir = exe.parent().unwrap_or_else(|| Path::new("."));
-    let candidates = [
-        dir.join("models"),
-        dir.join("_internal/rapidocr/models"),
-    ];
-    for cand in candidates {
-        if cand.join("PP-OCRv6_det_small.onnx").is_file() {
-            return Ok(cand);
-        }
+    let models = dir.join("models");
+    if models.join("PP-OCRv6_det_small.onnx").is_file() {
+        return Ok(models);
     }
     Err(format!(
         "离线 OCR 模型缺失，请重新安装完整组件（查找目录: {}）",

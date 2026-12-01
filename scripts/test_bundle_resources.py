@@ -62,19 +62,18 @@ class BundleResourceTests(unittest.TestCase):
         self.resources = Path(self.temp.name)
         self.worker = self.resources / "framely-ocr"
         (self.worker / "licenses").mkdir(parents=True)
+        (self.worker / "models").mkdir()
         (self.worker / "licenses/LICENSE.jieba").write_text("license", encoding="utf-8")
+        exe = self.worker / ("framely-ocr" + (".exe" if package.platform.system() == "Windows" else ""))
+        exe.write_bytes(b"worker")
+        (self.worker / "libonnxruntime.so").write_bytes(b"ort")
+        (self.worker / "models/det.onnx").write_bytes(b"model")
         self.manifest = {
-            "offline": True, "protocol": 2, "rapidocr": "3.9.2", "onnxruntime": "1.24.4",
-            "worker_sha256": hashlib.sha256((package.ROOT / "workers/ocr/worker.py").read_bytes()).hexdigest(),
-            "dependency_locks": {name: hashlib.sha256((package.ROOT / "workers/ocr" / name).read_bytes()).hexdigest()
-                                 for name in ("requirements.lock", "rapidocr.lock")},
+            "offline": True, "protocol": 2, "engine": "native-rust-ort",
+            "worker_sha256": hashlib.sha256(b"worker").hexdigest(),
+            "ort_libraries": ["libonnxruntime.so"],
+            "model_sha256": {"det.onnx": hashlib.sha256(b"model").hexdigest()},
         }
-        (self.worker / "sbom.cdx.json").write_text(json.dumps({
-            "bomFormat": "CycloneDX", "components": [
-                {"name": "rapidocr", "version": "3.9.2"},
-                {"name": "onnxruntime", "version": "1.24.4"},
-            ],
-        }), encoding="utf-8")
 
     def verify(self):
         (self.worker / "manifest.json").write_text(json.dumps(self.manifest), encoding="utf-8")
@@ -83,19 +82,21 @@ class BundleResourceTests(unittest.TestCase):
     def test_current_resources_pass(self):
         self.verify()
 
-    def test_stale_protocol_lock_or_worker_is_rejected(self):
-        for field, value in (("protocol", 1), ("dependency_locks", {}), ("worker_sha256", "old")):
+    def test_stale_or_incomplete_manifest_is_rejected(self):
+        for field, value in (("protocol", 1), ("engine", "python-rapidocr"), ("worker_sha256", "old"),
+                             ("ort_libraries", []), ("model_sha256", {}),
+                             ("model_sha256", {"det.onnx": "0" * 64})):
             old = self.manifest[field]
             self.manifest[field] = value
-            with self.assertRaises(ValueError):
+            with self.assertRaises(ValueError, msg=field):
                 self.verify()
             self.manifest[field] = old
 
-    def test_inventory_and_licenses_are_required(self):
-        self.manifest["rapidocr"] = "old"
-        with self.assertRaisesRegex(ValueError, "inventory disagrees"):
+    def test_runtime_files_and_licenses_are_required(self):
+        (self.worker / "libonnxruntime.so").unlink()
+        with self.assertRaisesRegex(ValueError, "ONNX Runtime library"):
             self.verify()
-        self.manifest["rapidocr"] = "3.9.2"
+        (self.worker / "libonnxruntime.so").write_bytes(b"ort")
         (self.worker / "licenses/LICENSE.jieba").unlink()
         with self.assertRaisesRegex(ValueError, "license"):
             self.verify()
