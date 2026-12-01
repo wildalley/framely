@@ -14,9 +14,11 @@ import (
 // Keep recording history separate from the settings draft, so saving an open
 // settings window cannot overwrite a newly remembered recording region.
 type recordingSetup struct {
-	Selection *editor.ScreenSelection `json:"selection,omitempty"`
-	FPS       string                  `json:"fps"`
-	Quality   string                  `json:"quality"`
+	Selection    *editor.ScreenSelection `json:"selection,omitempty"`
+	FPS          string                  `json:"fps"`
+	Quality      string                  `json:"quality"`
+	MutePlayback bool                    `json:"mutePlayback,omitempty"`
+	Microphone   bool                    `json:"microphone,omitempty"`
 }
 
 func (s recordingSetup) normalized() recordingSetup {

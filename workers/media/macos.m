@@ -50,7 +50,7 @@ int main(int argc,char **argv) {
  @autoreleasepool {
   if(argc==2&&!strcmp(argv[1],"--protocol-version")){puts("2");return 0;}
   signal(SIGPIPE,SIG_IGN);
-  struct sp_record_options options={NULL,60,1920,"auto"};unsigned displayID=0;
+  struct sp_record_options options={NULL,60,1920,"auto",0};unsigned displayID=0;
   for(int i=1;i+1<argc;i+=2){if(!strcmp(argv[i],"--record"))options.path=argv[i+1];else if(!strcmp(argv[i],"--fps"))options.fps=atoi(argv[i+1]);else if(!strcmp(argv[i],"--max-edge"))options.max_edge=atoi(argv[i+1]);else if(!strcmp(argv[i],"--codec"))options.codec=argv[i+1];else if(!strcmp(argv[i],"--monitor"))displayID=(unsigned)strtoul(argv[i+1],NULL,10);else if(strcmp(argv[i],"--protocol"))return 2;}
   Recorder *r=[Recorder new];r->encoder=sp_record_new(options);if(!r->encoder)return 2;r->fps=options.fps;atomic_init(&r->stopped,false);
   r->queue=dispatch_queue_create("io.screenpin.recording",DISPATCH_QUEUE_SERIAL);

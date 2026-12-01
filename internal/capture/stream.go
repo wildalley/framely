@@ -350,7 +350,7 @@ func readStreamPacket(r io.Reader) (streamFrame, *controlReply, error) {
 		if err := json.Unmarshal(data, &status); err != nil {
 			return frame, nil, err
 		}
-		if status.ElapsedMS < 0 || status.Frames < 0 || status.Captured < 0 || status.Repeated < 0 || status.Repeated > status.Frames || status.Missed < 0 || status.Width < 0 || status.Height < 0 || status.Width > 3840 || status.Height > 3840 || (status.FPS != 30 && status.FPS != 60) {
+		if status.ElapsedMS < 0 || status.Frames < 0 || status.Captured < 0 || status.Repeated < 0 || status.Repeated > status.Frames || status.Missed < 0 || status.Width < 0 || status.Height < 0 || status.Width > 3840 || status.Height > 3840 || (status.FPS != 30 && status.FPS != 60) || status.AudioReceived&^recordingAudioMask != 0 {
 			return frame, nil, errors.New("录屏状态无效")
 		}
 		frame.status = &status

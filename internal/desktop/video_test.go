@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/wildalley/framely/internal/capture"
 	"github.com/wildalley/framely/internal/config"
+	"github.com/wildalley/framely/internal/recording"
 )
 
 func TestRecordingStreamOptionsPreserveDisplayCoordinates(t *testing.T) {
@@ -46,6 +47,8 @@ func TestVideoControlsAtMinimumSize(t *testing.T) {
 					button := "选择区域并开始…"
 					if v.running {
 						button = "结束并保存"
+					} else if state == "saved" {
+						button = "再次录屏"
 					}
 					r, ok := tt.Find(button)
 					if !ok || r.Y+r.H > float32(size[1])+.5 || r.X+r.W > float32(size[0])+.5 {
@@ -83,6 +86,51 @@ func TestVideoShortcutIsRecordedIndependently(t *testing.T) {
 	tt.Key(ui.Super|ui.Shift, ui.KeyR)
 	if v.recording || v.draft.RecordShortcut != config.DefaultRecordShortcut || v.draft.CaptureShortcut != "Ctrl+Alt+A" {
 		t.Fatalf("record action: %+v", v.draft)
+	}
+}
+
+func TestVideoAudioControlsDefaultToPlaybackOnly(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	v := newVideoWindow(&application{}, context.Background(), func() {})
+	if !v.playback || v.microphone {
+		t.Fatal("new recordings should start with playback enabled and microphone disabled")
+	}
+	tt := ui.NewTester(v.view, 480, 460)
+	if !capture.RecordingAudioSupported() {
+		if _, ok := tt.Find("录制麦克风"); ok {
+			t.Fatal("microphone control displayed on an unsupported platform")
+		}
+		return
+	}
+	if err := tt.Click("录制麦克风"); err != nil || !v.microphone {
+		t.Fatalf("microphone did not enable: %v", err)
+	}
+	if err := tt.Click("录制系统播放声"); err != nil || v.playback || !v.microphone {
+		t.Fatalf("playback did not toggle independently: %v", err)
+	}
+	if saved := loadRecordingSetup(); !saved.MutePlayback || !saved.Microphone {
+		t.Fatal("the recording window did not save the audio defaults")
+	}
+}
+
+func TestSavedRecordingSeparatesResultFromAudioOptions(t *testing.T) {
+	if !capture.RecordingAudioSupported() {
+		t.Skip("recording audio is Linux-specific")
+	}
+	v := newVideoWindow(&application{}, context.Background(), func() {})
+	v.path = "/home/user/Videos/finished.mp4"
+	v.status = capture.RecordingStatus{Finished: true, ElapsedMS: 1000}
+	tt := ui.NewTester(v.view, 480, 500)
+	if _, ok := tt.Find("录制麦克风"); ok {
+		t.Fatal("audio settings appeared on a finished recording")
+	}
+	if _, ok := tt.Find("播放视频"); !ok {
+		t.Fatal("finished recording has no playback action")
+	}
+	v.prepareRecording()
+	tt.Frame()
+	if _, ok := tt.Find("录制麦克风"); !ok {
+		t.Fatal("new recording did not show audio options")
 	}
 }
 
@@ -136,23 +184,24 @@ func TestGIFTabValidatesAgainstVideoLength(t *testing.T) {
 }
 
 func TestRecordBarStaysOutsideRegionAndShowsControls(t *testing.T) {
+	barWidth := recordBarWidth()
 	region := ui.Rect{X: 100, Y: 100, W: 1800, H: 1100}
-	r, ok := barBeside(region, 2560, 1440, recordBarW, recordBarH)
+	r, ok := barBeside(region, 2560, 1440, float32(barWidth), recordBarH)
 	if !ok || r.Y < region.Y+region.H || r.X+r.W > 2560 || r.Y+r.H > 1440 {
 		t.Fatalf("below: %+v %v", r, ok)
 	}
 	full := ui.Rect{X: 0, Y: 0, W: 2560, H: 1440}
-	if _, ok := barBeside(full, 2560, 1440, recordBarW, recordBarH); ok {
+	if _, ok := barBeside(full, 2560, 1440, float32(barWidth), recordBarH); ok {
 		t.Fatal("bar placed over a full-screen recording")
 	}
 	for _, dark := range []bool{false, true} {
 		for _, paused := range []bool{false, true} {
 			v := newVideoWindow(&application{ctx: context.Background()}, context.Background(), func() {})
 			v.running, v.paused, v.status.ElapsedMS = true, paused, 83_000
-			tt := ui.NewTester(v.barView, recordBarW, recordBarH)
+			tt := ui.NewTester(v.barView, barWidth, recordBarH)
 			tt.SetDark(dark)
 			for _, label := range []string{"01:23", "结束"} {
-				if r, ok := tt.Find(label); !ok || r.X+r.W > recordBarW+.5 {
+				if r, ok := tt.Find(label); !ok || r.X+r.W > float32(barWidth)+.5 {
 					t.Fatalf("%s hidden: %+v", label, r)
 				}
 			}
@@ -183,10 +232,11 @@ func TestRecordBarStaysOutsideRegionAndShowsControls(t *testing.T) {
 }
 
 func TestRecordBarLongTimerAndSavingState(t *testing.T) {
+	barWidth := recordBarWidth()
 	for _, dark := range []bool{false, true} {
 		v := newVideoWindow(&application{ctx: context.Background()}, context.Background(), func() {})
 		v.running, v.status.ElapsedMS = true, 37_425_000
-		tt := ui.NewTester(v.barView, recordBarW, recordBarH)
+		tt := ui.NewTester(v.barView, barWidth, recordBarH)
 		tt.SetDark(dark)
 		pauseBefore, _ := tt.Find("暂停")
 		for _, saving := range []bool{false, true} {
@@ -198,7 +248,7 @@ func TestRecordBarLongTimerAndSavingState(t *testing.T) {
 			}
 			for _, label := range []string{state, "10:23:45", "暂停", "结束"} {
 				r, ok := tt.Find(label)
-				if !ok || r.X < 0 || r.Y < 0 || r.X+r.W > recordBarW+.5 || r.Y+r.H > recordBarH+.5 {
+				if !ok || r.X < 0 || r.Y < 0 || r.X+r.W > float32(barWidth)+.5 || r.Y+r.H > recordBarH+.5 {
 					t.Fatalf("%s saving=%v dark=%v hidden: %+v", label, saving, dark, r)
 				}
 			}
@@ -207,6 +257,69 @@ func TestRecordBarLongTimerAndSavingState(t *testing.T) {
 			}
 			saveShortcutPreview(t, tt, fmt.Sprintf("record-bar-saving-%t-dark-%t", saving, dark))
 		}
+	}
+}
+
+func TestRecordBarTogglesMicrophoneForCurrentRecording(t *testing.T) {
+	if !capture.RecordingAudioSupported() {
+		t.Skip("recording audio is Linux-specific")
+	}
+	v := newVideoWindow(&application{}, context.Background(), func() {})
+	v.running, v.status.ElapsedMS = true, 37_425_000
+	tt := ui.NewTester(v.barView, recordBarWidth(), recordBarH)
+	pause, _ := tt.Find("暂停")
+	for _, tc := range []struct {
+		microphone bool
+		paused     bool
+		label      string
+		control    string
+	}{
+		{false, false, "麦克风关", "暂停"},
+		{true, false, "麦克风开", "暂停"},
+		{true, true, "麦克风暂停", "继续"},
+	} {
+		v.micOn, v.paused = tc.microphone, tc.paused
+		tt.Frame()
+		label, ok := tt.Find(tc.label)
+		if !ok || label.X+label.W > pause.X || label.Y+label.H > recordBarH {
+			t.Fatalf("%s overlaps the recording controls: %+v", tc.label, label)
+		}
+		if action, ok := tt.Find(tc.control); !ok || action != pause {
+			t.Fatalf("microphone status moved %s: %+v", tc.control, action)
+		}
+		if _, ok := tt.Find("10:23:45"); !ok {
+			t.Fatal("microphone status hid the timer")
+		}
+	}
+	v.micOn, v.paused = false, false
+	tt.Frame()
+	if err := tt.Click("麦克风关"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case command := <-v.commands:
+		if command != "mic-on" || !v.micPending || v.micOn {
+			t.Fatalf("unexpected microphone request: %s, pending=%t, on=%t", command, v.micPending, v.micOn)
+		}
+	default:
+		t.Fatal("microphone button did not send a command")
+	}
+	v.applyRecordingUpdate(recording.Update{Command: "mic-on"})
+	tt.Frame()
+	if err := tt.Click("麦克风开"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case command := <-v.commands:
+		if command != "mic-off" {
+			t.Fatalf("unexpected microphone command %s", command)
+		}
+	default:
+		t.Fatal("microphone button did not send a command")
+	}
+	v.applyRecordingUpdate(recording.Update{Command: "mic-off"})
+	if v.micOn || v.micPending || v.microphone || v.app.recordingSetup.Microphone {
+		t.Fatal("live microphone change leaked into the recording defaults")
 	}
 }
 

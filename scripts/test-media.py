@@ -25,6 +25,10 @@ status = json.loads(subprocess.check_output([str(binary), str(clip), "mpeg4"], t
 assert status["finished"] and status["frames"] == 120 and status["elapsedMs"] == 2000 and status["missed"] == 0, status
 crop = json.loads(subprocess.check_output([str(binary), str(media.WORK / "static-crop.mp4"), "mpeg4", "crop"], text=True))
 assert crop["frames"] == 60 and crop["repeated"] == 59 and crop["width"] == 64 and crop["height"] == 64 and crop["elapsedMs"] == 1000, crop
+for sources in range(4):
+    audio_clip = media.WORK / f"audio-test-{sources}.mp4"
+    audio = json.loads(subprocess.check_output([str(binary), str(audio_clip), "mpeg4", f"audio-{sources}"], text=True))
+    assert audio["finished"] and audio["frames"] == 60 and audio["elapsedMs"] == 1000 and audio["audioReceived"] == sources, audio
 subprocess.run([str(binary), str(media.WORK / "nonexistent-directory/video.mp4"), "mpeg4", "failure"], check=True)
 if media.SYSTEM == "Linux":
     subprocess.run([str(binary), "/dev/full", "mpeg4", "failure"], check=True)

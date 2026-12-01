@@ -106,7 +106,7 @@ int main(int argc,char** argv) {
         }
         int selected=0,protocol=1;DWORD owner=0;
 #ifdef SCREENPIN_RECORD
-        sp_record_options recording{nullptr,60,1920,"auto"};
+        sp_record_options recording{nullptr,60,1920,"auto",0};
 #endif
         for(int i=1;i+1<argc;i+=2) {if(std::string(argv[i])=="--monitor")selected=std::atoi(argv[i+1]);else if(std::string(argv[i])=="--owner-pid")owner=std::strtoul(argv[i+1],nullptr,10);else if(std::string(argv[i])=="--protocol")protocol=std::atoi(argv[i+1]);
 #ifdef SCREENPIN_RECORD

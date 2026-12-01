@@ -113,7 +113,19 @@ func (v *videoWindow) runRecording(ctx context.Context, request recordingRequest
 	if ctx.Err() != nil {
 		return
 	}
-	options := recordingStreamOptions(display, capture.RecordingOptions{Path: session.StagedPath(), FPS: request.fps, MaxEdge: request.maxEdge})
+	var audio capture.RecordingAudio
+	if capture.RecordingAudioSupported() {
+		if !request.setup.MutePlayback {
+			audio |= capture.RecordingPlayback
+		}
+		if request.setup.Microphone {
+			audio |= capture.RecordingMicrophone
+		}
+	}
+	options := recordingStreamOptions(display, capture.RecordingOptions{
+		Path: session.StagedPath(), FPS: request.fps, MaxEdge: request.maxEdge,
+		Audio: audio, LiveMicrophone: capture.RecordingAudioSupported(),
+	})
 	monitors, err := capture.StreamMonitors(ctx)
 	if err != nil {
 		v.report(err)
@@ -139,6 +151,9 @@ func (v *videoWindow) runRecording(ctx context.Context, request recordingRequest
 	}
 	transferred = true // Session owns the source, including all failure paths.
 	result, err := session.Run(ctx, recordingSource{source}, request.commands, func(update recording.Update) {
+		if update.Command == "mic-on" && update.Err == nil {
+			audio |= capture.RecordingMicrophone
+		}
 		if update.Command == "record" {
 			setup := request.setup
 			setup.Selection = nil
@@ -164,6 +179,14 @@ func (v *videoWindow) runRecording(ctx context.Context, request recordingRequest
 		}
 		v.status, v.path = result.Status, result.Path
 		v.notice = "视频已保存。可播放查看，或点击「转为 GIF…」。"
+		switch audio &^ result.Status.AudioReceived {
+		case capture.RecordingPlayback:
+			v.notice = "视频已保存。未收到系统播放声。"
+		case capture.RecordingMicrophone:
+			v.notice = "视频已保存。未收到麦克风输入。"
+		case capture.RecordingPlayback | capture.RecordingMicrophone:
+			v.notice = "视频已保存。未收到系统播放声和麦克风输入。"
+		}
 		v.useGIFSource(result.Path, float64(result.Status.ElapsedMS)/1000)
 	})
 }
@@ -211,6 +234,7 @@ func (v *videoWindow) pickRecordingRegion(ctx context.Context, source capture.St
 func (v *videoWindow) recordingStarted(setup recordingSetup, selected recordingRegion) {
 	v.app.recordingSetup = setup
 	v.running, v.busy, v.paused = true, false, false
+	v.micOn, v.micPending, v.micError = setup.Microphone, false, false
 	v.path, v.preview, v.status = "", nil, capture.RecordingStatus{}
 	v.recoveryPath, v.diagnostic, v.errorDetails = "", "", false
 	v.notice = "录制已开始。用选区旁的控制条或托盘暂停、继续或结束。"
@@ -225,6 +249,13 @@ func (v *videoWindow) recordingStarted(setup recordingSetup, selected recordingR
 }
 
 func (v *videoWindow) applyRecordingUpdate(update recording.Update) {
+	if update.Command == "mic-on" || update.Command == "mic-off" {
+		v.micPending, v.micError = false, update.Err != nil
+		if update.Err == nil {
+			v.micOn = update.Command == "mic-on"
+		}
+		return
+	}
 	if update.Command != "" {
 		v.busy, v.paused = v.ending, update.Command == "pause"
 		v.app.refreshTray()

@@ -33,6 +33,8 @@ type videoWindow struct {
 	quitAfter                                        bool
 	tab                                              int
 	fps, quality                                     string
+	playback, microphone                             bool
+	micOn, micPending, micError                      bool
 	notice, path                                     string
 	recoveryPath, diagnostic                         string
 	errorDetails                                     bool
@@ -76,8 +78,7 @@ func (s *application) RecordWithActivation(token string) {
 	}
 }
 
-// showVideoForSelection reports whether the screenshot was handed to a new
-// recording, so only that accepted handoff closes the screenshot window.
+// showVideoForSelection hands the screenshot region to the recording window.
 func (s *application) showVideoForSelection(selection *editor.ScreenSelection) bool {
 	if selection == nil {
 		s.showVideo()
@@ -142,7 +143,12 @@ func (s *application) chooseRecordDir(parent *mygo.Window, done func(string)) {
 	})
 }
 
-func (s *application) showVideo() { s.openVideo(videoTabRecord) }
+func (s *application) showVideo() {
+	s.openVideo(videoTabRecord)
+	if v := s.video; v != nil && !v.busy && !v.running && !v.exporting && v.path != "" {
+		v.prepareRecording()
+	}
+}
 
 // showGIF opens the GIF tab, asking for a video when none is loaded yet.
 func (s *application) showGIF() {
@@ -204,7 +210,19 @@ func (s *application) openVideo(tab int) {
 
 func newVideoWindow(s *application, ctx context.Context, cancel context.CancelFunc) *videoWindow {
 	setup := s.recordingSetup.normalized()
-	return &videoWindow{app: s, ctx: ctx, cancel: cancel, fps: setup.FPS, quality: setup.Quality, gifFPS: "15", gifWidth: "960", gifStart: "0", gifDuration: "10", commands: make(chan string, 4), traySecond: -1}
+	return &videoWindow{
+		app: s, ctx: ctx, cancel: cancel, fps: setup.FPS, quality: setup.Quality,
+		playback: !setup.MutePlayback, microphone: setup.Microphone,
+		gifFPS: "15", gifWidth: "960", gifStart: "0", gifDuration: "10",
+		commands: make(chan string, 4), traySecond: -1,
+	}
+}
+
+func (v *videoWindow) prepareRecording() {
+	v.tab = videoTabRecord
+	v.path, v.preview, v.status = "", nil, capture.RecordingStatus{}
+	v.notice, v.recoveryPath, v.diagnostic, v.errorDetails = "", "", "", false
+	v.invalidate()
 }
 
 func (v *videoWindow) later(fn func()) {
@@ -259,40 +277,46 @@ func (v *videoWindow) view(c *ui.Context) {
 		return
 	}
 	locked := v.running || v.busy
-	ui.Column(c).Fill().Padding(20).Gap(12).Children(func() {
-		panelHeader(c, "屏幕录制", "区域录屏 · 无声 MP4 · 可转 GIF", func() {
-			state := "就绪"
-			switch {
-			case v.ending:
-				state = "正在保存…"
-			case v.paused:
-				state = "已暂停"
-			case v.running:
-				state = "录制中"
-			case v.busy:
-				state = "准备中"
-			case v.exporting:
-				state = "导出 GIF 中"
-			}
-			badge := ui.Badge(c, state).Shrink(0)
-			if v.running && !v.paused {
-				badge.Background(brand.Signal).TextColor(c.Theme().AccentText)
-			}
-		})
-		if !locked {
-			previous := v.tab
-			ui.Tabs(c, &v.tab, "录制", "转 GIF")
-			if previous != v.tab && v.tab == videoTabGIF && v.gifSource == "" && v.path != "" {
-				v.useGIFSource(v.path, float64(v.status.ElapsedMS)/1000)
-			} else if previous != v.tab {
-				if v.tab == videoTabGIF {
-					v.requestGIFPreview(v.gifLow)
-				} else {
-					v.cancelGIFPreview()
+	t := c.Theme()
+	ui.Column(c).Fill().Background(t.Background).Children(func() {
+		ui.Column(c.Key("video-header")).FillWidth().Padding(14, 16, 10).Gap(10).
+			BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
+			panelHeader(c, "屏幕录制", "区域录屏 · MP4 · 可转 GIF", func() {
+				state := "就绪"
+				switch {
+				case v.ending:
+					state = "正在保存…"
+				case v.paused:
+					state = "已暂停"
+				case v.running:
+					state = "录制中"
+				case v.busy:
+					state = "准备中"
+				case v.exporting:
+					state = "导出 GIF 中"
+				case v.tab == videoTabRecord && v.path != "":
+					state = "已保存"
+				}
+				badge := ui.Badge(c, state).Shrink(0)
+				if v.running && !v.paused {
+					badge.Background(brand.Signal).TextColor(ui.Hex("#FFFFFF"))
+				}
+			})
+			if !locked {
+				previous := v.tab
+				ui.Tabs(c, &v.tab, "录制", "转 GIF")
+				if previous != v.tab && v.tab == videoTabGIF && v.gifSource == "" && v.path != "" {
+					v.useGIFSource(v.path, float64(v.status.ElapsedMS)/1000)
+				} else if previous != v.tab {
+					if v.tab == videoTabGIF {
+						v.requestGIFPreview(v.gifLow)
+					} else {
+						v.cancelGIFPreview()
+					}
 				}
 			}
-		}
-		ui.Scroll(c.Key("video-content")).Grow(1).MinHeight(0).Gap(12).Children(func() {
+		})
+		ui.Scroll(c.Key("video-content")).Grow(1).MinHeight(0).FillWidth().Padding(14, 16).Gap(12).Children(func() {
 			if locked || v.tab == videoTabRecord {
 				v.recordView(c)
 			} else {
@@ -331,7 +355,8 @@ func (v *videoWindow) view(c *ui.Context) {
 				}
 			}
 		})
-		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+		ui.Row(c.Key("video-footer")).FillWidth().Padding(10, 16).Gap(8).Justify(ui.End).
+			Background(t.Background).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Children(func() {
 			switch {
 			case v.running:
 				label := "暂停"
@@ -367,6 +392,12 @@ func (v *videoWindow) view(c *ui.Context) {
 				if ui.Button(c, "关闭").Disabled(v.exporting).Clicked() {
 					v.win.Close()
 				}
+				if v.path != "" {
+					if ui.PrimaryButton(c, "再次录屏").Disabled(v.exporting).Clicked() {
+						v.start()
+					}
+					return
+				}
 				label := "选择区域并开始…"
 				if v.app.recordingSetup.Selection != nil {
 					label = "录制上次区域"
@@ -384,7 +415,7 @@ func (v *videoWindow) view(c *ui.Context) {
 
 func (v *videoWindow) recordView(c *ui.Context) {
 	muted := c.Theme().TextMuted
-	if !v.running && !v.busy {
+	if !v.running && !v.busy && v.path == "" {
 		ui.Row(c).Gap(12).Children(func() {
 			ui.Column(c).Grow(1).Gap(5).Children(func() {
 				ui.Text(c, "帧率").FontSize(12)
@@ -395,6 +426,22 @@ func (v *videoWindow) recordView(c *ui.Context) {
 				ui.Select(c, &v.quality, []string{"720p", "1080p", "1440p", "4K"}).Label("录屏分辨率").FillWidth().Disabled(v.exporting)
 			})
 		})
+		if capture.RecordingAudioSupported() {
+			ui.Column(c).Gap(4).Children(func() {
+				ui.Checkbox(c.Key("record-playback"), &v.playback, "录制系统播放声").Disabled(v.exporting)
+				ui.Checkbox(c.Key("record-microphone"), &v.microphone, "录制麦克风").Disabled(v.exporting)
+				setup := v.app.recordingSetup
+				if setup.MutePlayback != !v.playback || setup.Microphone != v.microphone {
+					setup.MutePlayback, setup.Microphone = !v.playback, v.microphone
+					if err := saveRecordingSetup(setup); err != nil {
+						v.playback, v.microphone = !v.app.recordingSetup.MutePlayback, v.app.recordingSetup.Microphone
+						c.Toast("无法保存录屏音频设置：" + err.Error())
+						return
+					}
+					v.app.recordingSetup = setup
+				}
+			})
+		}
 		ui.Column(c).Gap(5).Children(func() {
 			ui.Text(c, "保存位置").FontSize(12)
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(8, 10).Radius(8).Background(c.Theme().Surface).Border(1, c.Theme().Border).Children(func() {
@@ -425,6 +472,9 @@ func (v *videoWindow) recordView(c *ui.Context) {
 				encoder = "H.264 硬件编码 · " + encoder
 			}
 			ui.Text(c, encoder).FontSize(12)
+			if v.running && capture.RecordingAudioSupported() {
+				v.microphoneButton(c.Key("record-microphone-live"))
+			}
 			average := float64(0)
 			if v.status.ElapsedMS > 0 {
 				average = float64(v.status.Frames) * 1000 / float64(v.status.ElapsedMS)
@@ -592,6 +642,13 @@ func (v *videoWindow) chooseVideo() {
 
 const recordBarW, recordBarH = 304, 56
 
+func recordBarWidth() int {
+	if capture.RecordingAudioSupported() {
+		return recordBarW + 82
+	}
+	return recordBarW
+}
+
 var (
 	recordPauseIcon  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5v14M15 5v14"/></svg>`))
 	recordResumeIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m8 5 11 7-11 7z"/></svg>`))
@@ -612,7 +669,7 @@ func (v *videoWindow) openBar(display mygo.Display, region image.Rectangle, sour
 			v.frame, v.frameHole = fw, hole
 		}
 	}
-	rect, ok := barBeside(selected, float32(b.Width), float32(b.Height), recordBarW, recordBarH)
+	rect, ok := barBeside(selected, float32(b.Width), float32(b.Height), float32(recordBarWidth()), recordBarH)
 	if !ok {
 		v.notice = "录制区域周围没有空间放置控制条，请用托盘或录屏快捷键结束。"
 		return
@@ -661,6 +718,34 @@ func (v *videoWindow) frameView(c *ui.Context) {
 	drawRegionFrame(c, v.frameHole, stroke)
 }
 
+func (v *videoWindow) microphoneButton(c *ui.Context) {
+	label := "麦克风关"
+	if v.micOn {
+		if v.paused {
+			label = "麦克风暂停"
+		} else {
+			label = "麦克风开"
+		}
+	}
+	if v.micError {
+		label = "麦克风故障"
+	}
+	button := ui.Button(c, label).Size(76, 36).Padding(0).Shrink(0).
+		Checked(v.micOn).Disabled(!v.running || v.ending || v.micPending || v.busy)
+	if button.Clicked() {
+		command := "mic-on"
+		if v.micOn {
+			command = "mic-off"
+		}
+		select {
+		case v.commands <- command:
+			v.micPending, v.micError = true, false
+			v.invalidate()
+		default:
+		}
+	}
+}
+
 func (v *videoWindow) barView(c *ui.Context) {
 	panelTheme(c)
 	c.Root().Background(ui.Transparent)
@@ -684,6 +769,9 @@ func (v *videoWindow) barView(c *ui.Context) {
 			})
 		})
 		ui.Box(c).Size(1, 24).Background(t.Border).Shrink(0)
+		if capture.RecordingAudioSupported() {
+			v.microphoneButton(c.Key("bar-microphone"))
+		}
 		pause, icon := "暂停", recordPauseIcon
 		if v.paused {
 			pause, icon = "继续", recordResumeIcon
@@ -708,11 +796,12 @@ func (v *videoWindow) barView(c *ui.Context) {
 				v.command("pause")
 			}
 		}
-		stop := ui.PrimaryButton(c.Key("bar-stop"), "").Size(76, 36).Padding(0).Gap(5).Radius(8).Shrink(0).
+		stop := ui.Button(c.Key("bar-stop"), "").Size(76, 36).Padding(0).Gap(5).Radius(8).Shrink(0).
+			Background(brand.Signal).TextColor(ui.Hex("#FFFFFF")).Border(0, ui.Transparent).
 			Label("结束").Disabled(!v.running || v.ending).
 			Children(func() {
 				ui.Icon(c, recordStopIcon).Size(16, 16).AccessHidden(true)
-				ui.Text(c, "结束").FontSize(13).SingleLine()
+				ui.Text(c, "结束").FontSize(13).FontWeight(500).SingleLine()
 			})
 		if stop.Clicked() {
 			v.command("finish")
@@ -769,6 +858,7 @@ func (v *videoWindow) startRecording(reuse bool, token string, selected *editor.
 		selection = &copy
 	}
 	setup.FPS, setup.Quality = v.fps, v.quality
+	setup.MutePlayback, setup.Microphone = !v.playback, v.microphone
 	fps, _ := strconv.Atoi(v.fps)
 	request := recordingRequest{
 		setup: setup, selection: selection, fps: fps,

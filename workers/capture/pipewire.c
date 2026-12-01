@@ -20,6 +20,18 @@
 #include "frame_protocol.h"
 #ifdef SCREENPIN_RECORD
 #include "../media/recorder.h"
+#include <spa/param/audio/format-utils.h>
+#ifndef SPA_CHUNK_FLAG_EMPTY
+#define SPA_CHUNK_FLAG_EMPTY 0
+#endif
+
+struct audio_input {
+    struct pw_stream *stream;
+    struct spa_hook listener;
+    struct sp_recorder *record;
+    unsigned source;
+    bool formatted;
+};
 #endif
 
 struct capture {
@@ -43,11 +55,121 @@ struct capture {
     int recording_started;
     int fps;
     uint64_t status_sent;
+    struct pw_context *context;
+    struct pw_core *audio_core;
+    struct audio_input audio[2];
+    unsigned audio_sources;
+    bool audio_paused;
 #endif
 };
 
 #ifdef SCREENPIN_RECORD
 static int64_t record_now(void) {struct timespec ts;clock_gettime(CLOCK_MONOTONIC,&ts);return (int64_t)ts.tv_sec*1000000+ts.tv_nsec/1000;}
+
+static void audio_format(void *userdata, uint32_t id, const struct spa_pod *param) {
+    struct audio_input *input = userdata;
+    if (id != SPA_PARAM_Format) return;
+    struct spa_audio_info_raw format = {0};
+    input->formatted = param && spa_format_audio_raw_parse(param, &format) >= 0 &&
+        format.format == SPA_AUDIO_FORMAT_F32 && format.rate == SP_AUDIO_RATE &&
+        format.channels == SP_AUDIO_CHANNELS;
+}
+
+static void audio_process(void *userdata) {
+    struct audio_input *input = userdata;
+    struct pw_buffer *buffer;
+    const uint32_t stride = sizeof(float) * SP_AUDIO_CHANNELS;
+    while ((buffer = pw_stream_dequeue_buffer(input->stream)) != NULL) {
+        struct spa_buffer *spa = buffer->buffer;
+        if (input->formatted && spa->n_datas > 0) {
+            const struct spa_data *data = &spa->datas[0];
+            const struct spa_chunk *chunk = data->chunk;
+            if (data->data && data->maxsize && chunk &&
+                !(chunk->flags & (SPA_CHUNK_FLAG_CORRUPTED | SPA_CHUNK_FLAG_EMPTY))) {
+                uint32_t offset = chunk->offset % data->maxsize;
+                uint32_t size = SPA_MIN(chunk->size, data->maxsize);
+                uint32_t first = SPA_MIN(size, data->maxsize - offset);
+                // The interleaved PCM buffer can wrap at its allocation edge.
+                if (offset % stride == 0 && first % stride == 0 && size % stride == 0) {
+                    const uint8_t *bytes = data->data;
+                    sp_record_audio(input->record, input->source, (const float *)(bytes + offset), first / stride);
+                    if (first < size)
+                        sp_record_audio(input->record, input->source, (const float *)bytes, (size - first) / stride);
+                }
+            }
+        }
+        pw_stream_queue_buffer(input->stream, buffer);
+    }
+}
+
+static void audio_state(void *userdata, enum pw_stream_state old, enum pw_stream_state state, const char *error) {
+    (void)old;
+    struct audio_input *input = userdata;
+    if (state == PW_STREAM_STATE_ERROR)
+        fprintf(stderr, "PipeWire recording audio source %u: %s\n", input->source, error ? error : "stream failed");
+}
+
+static const struct pw_stream_events audio_events = {
+    PW_VERSION_STREAM_EVENTS, .state_changed = audio_state, .param_changed = audio_format, .process = audio_process
+};
+
+static int start_audio_source(struct capture *c, unsigned source) {
+    struct audio_input *input = &c->audio[source == SP_AUDIO_MICROPHONE];
+    if (input->stream) return 0;
+    // The ScreenCast portal's remote exposes its authorized video node only.
+    // Open audio in the user's ordinary PipeWire session after Record starts.
+    if (!c->audio_core) c->audio_core = pw_context_connect(c->context, NULL, 0);
+    if (!c->audio_core) return -1;
+    *input = (struct audio_input){.record = c->record, .source = source};
+    bool playback = source == SP_AUDIO_PLAYBACK;
+    const char *name = playback ? "Framely system audio" : "Framely microphone";
+    struct pw_properties *props = pw_properties_new(PW_KEY_MEDIA_TYPE, "Audio",
+        PW_KEY_MEDIA_CATEGORY, "Capture", PW_KEY_MEDIA_ROLE, "Screen",
+        PW_KEY_STREAM_CAPTURE_SINK, playback ? "true" : "false", NULL);
+    if (!props) return -1;
+    input->stream = pw_stream_new(c->audio_core, name, props);
+    if (!input->stream) return -1;
+    pw_stream_add_listener(input->stream, &input->listener, &audio_events, input);
+    uint8_t storage[1024];
+    struct spa_pod_builder builder = SPA_POD_BUILDER_INIT(storage, sizeof(storage));
+    struct spa_audio_info_raw format = {
+        .format = SPA_AUDIO_FORMAT_F32, .rate = SP_AUDIO_RATE, .channels = SP_AUDIO_CHANNELS,
+        .position = {SPA_AUDIO_CHANNEL_FL, SPA_AUDIO_CHANNEL_FR}
+    };
+    const struct spa_pod *param = spa_format_audio_raw_build(&builder, SPA_PARAM_EnumFormat, &format);
+    enum pw_stream_flags flags = PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS;
+    if (c->audio_paused) flags |= PW_STREAM_FLAG_INACTIVE;
+    if (pw_stream_connect(input->stream, PW_DIRECTION_INPUT, PW_ID_ANY, flags, &param, 1) < 0) {
+        pw_stream_destroy(input->stream);
+        input->stream = NULL;
+        return -1;
+    }
+    return 0;
+}
+
+static void start_audio(struct capture *c) {
+    for (unsigned source = SP_AUDIO_PLAYBACK; source <= SP_AUDIO_MICROPHONE; source <<= 1) {
+        if ((c->audio_sources & source) && start_audio_source(c, source) < 0)
+            fprintf(stderr, "Cannot start PipeWire audio source %u\n", source);
+    }
+}
+
+static void set_audio_active(struct capture *c, bool active) {
+    c->audio_paused = !active;
+    for (unsigned i = 0; i < 2; i++) {
+        if (c->audio[i].stream) pw_stream_set_active(c->audio[i].stream, active);
+    }
+}
+
+static int set_microphone(struct capture *c, bool on) {
+    if (!sp_record_active(c->record) || !(c->audio_sources & SP_AUDIO_LIVE_MIC)) return -1;
+    if (on) return start_audio_source(c, SP_AUDIO_MICROPHONE);
+    struct audio_input *mic = &c->audio[1];
+    if (mic->stream) pw_stream_destroy(mic->stream);
+    mic->stream = NULL;
+    sp_record_clear_microphone(c->record);
+    return 0;
+}
 #endif
 
 static int write_all(const void *data, size_t size) {
@@ -67,14 +189,27 @@ static void command_received(struct capture *c,const char *line) {
         else result=sp_record_begin(c->record,c->region.width,c->region.height,record_now());
         if(!result){
             c->recording_started=1;
+            start_audio(c);
             struct timespec disarm={0};pw_loop_update_timer(pw_main_loop_get_loop(c->loop),c->timer,&disarm,NULL,false);
         }
-    } else if(sscanf(line,"pause %u %c",&id,&extra)==1)result=sp_record_pause(c->record,1,record_now());
-    else if(sscanf(line,"resume %u %c",&id,&extra)==1)result=sp_record_pause(c->record,0,record_now());
-    else if(sscanf(line,"finish %u %c",&id,&extra)==1)result=sp_record_finish(c->record,record_now());
+    } else if(sscanf(line,"pause %u %c",&id,&extra)==1) {
+        result=sp_record_pause(c->record,1,record_now());
+        if(!result)set_audio_active(c,false);
+    } else if(sscanf(line,"resume %u %c",&id,&extra)==1) {
+        result=sp_record_pause(c->record,0,record_now());
+        if(!result)set_audio_active(c,true);
+    } else if(sscanf(line,"mic-on %u %c",&id,&extra)==1) {
+        result=set_microphone(c,true);
+        if(result<0)error="Cannot start PipeWire microphone";
+    } else if(sscanf(line,"mic-off %u %c",&id,&extra)==1) {
+        result=set_microphone(c,false);
+    } else if(sscanf(line,"finish %u %c",&id,&extra)==1) {
+        set_audio_active(c,false);
+        result=sp_record_finish(c->record,record_now());
+    }
     else handled=0;
     if(handled) {
-        error=result<0?sp_record_error(c->record):"";
+        if(result<0 && !*error)error=sp_record_error(c->record);
         if(result<0 && !*error)error="Invalid recording state";
         if(!result) {
             char status[512];sp_record_status(c->record,record_now(),status,sizeof(status));
@@ -312,7 +447,7 @@ int main(int argc,char **argv) {
     if(argc==2&&!strcmp(argv[1],"--protocol-version")){puts("2");return 0;}
     int fd=-1;uint32_t node=PW_ID_ANY;unsigned protocol=1;
 #ifdef SCREENPIN_RECORD
-    struct sp_record_options recording={NULL,60,1920,"auto"};
+    struct sp_record_options recording={NULL,60,1920,"auto",0};
 #endif
     for(int i=1;i+1<argc;i+=2) {if(!strcmp(argv[i],"--fd"))fd=atoi(argv[i+1]);else if(!strcmp(argv[i],"--node"))node=(uint32_t)strtoul(argv[i+1],NULL,10);else if(!strcmp(argv[i],"--protocol"))protocol=(unsigned)atoi(argv[i+1]);
 #ifdef SCREENPIN_RECORD
@@ -320,6 +455,10 @@ int main(int argc,char **argv) {
         else if(!strcmp(argv[i],"--fps"))recording.fps=atoi(argv[i+1]);
         else if(!strcmp(argv[i],"--max-edge"))recording.max_edge=atoi(argv[i+1]);
         else if(!strcmp(argv[i],"--codec"))recording.codec=argv[i+1];
+        else if(!strcmp(argv[i],"--audio")) {
+            if(strlen(argv[i+1])!=1 || argv[i+1][0]<'0' || argv[i+1][0]>'7')return 2;
+            recording.audio=(unsigned)(argv[i+1][0]-'0');
+        }
 #endif
         else return 2;}
     if(protocol!=1&&protocol!=2)return 2;
@@ -328,7 +467,7 @@ int main(int argc,char **argv) {
     struct capture c={0};c.protocol=protocol;c.loop=pw_main_loop_new(NULL);
 #ifdef SCREENPIN_RECORD
     if(!c.loop)return 1;
-    c.record=sp_record_new(recording);c.fps=recording.fps;if(!c.record)return 2;
+    c.record=sp_record_new(recording);c.fps=recording.fps;c.audio_sources=recording.audio;if(!c.record)return 2;
     c.record_timer=pw_loop_add_timer(pw_main_loop_get_loop(c.loop),record_tick,&c);
     if(!c.record_timer)return 1;
     struct timespec tick={.tv_sec=0,.tv_nsec=1000000000/recording.fps};
@@ -344,6 +483,9 @@ int main(int argc,char **argv) {
         if(!c.input)return 1;
     }
     struct pw_context *context=pw_context_new(pw_main_loop_get_loop(c.loop),NULL,0);
+#ifdef SCREENPIN_RECORD
+    c.context=context;
+#endif
     struct pw_core *core=context?pw_context_connect_fd(context,fd,NULL,0):NULL;
     if(!core){fprintf(stderr,"Cannot connect to authorized PipeWire remote\n");return 1;}
     struct spa_hook core_listener;pw_core_add_listener(core,&core_listener,&core_events,&c);
@@ -364,6 +506,8 @@ int main(int argc,char **argv) {
     pw_main_loop_run(c.loop);
 #ifdef SCREENPIN_RECORD
     pw_loop_destroy_source(pw_main_loop_get_loop(c.loop),c.record_timer);
+    for(unsigned i=0;i<2;i++)if(c.audio[i].stream)pw_stream_destroy(c.audio[i].stream);
+    if(c.audio_core)pw_core_disconnect(c.audio_core);
     if(sp_record_active(c.record) && sp_record_finish(c.record,record_now())<0)fprintf(stderr,"Finalize interrupted recording: %s\n",sp_record_error(c.record));
     sp_record_free(c.record);
 #endif

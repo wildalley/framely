@@ -19,8 +19,9 @@ type Source interface {
 }
 
 type Update struct {
-	Command string // "record", "pause", "resume", or empty for a status poll
+	Command string // An acknowledged control, or empty for a status poll.
 	Status  capture.RecordingStatus
+	Err     error
 }
 
 type Result struct {
@@ -116,6 +117,10 @@ func (s *Session) Run(ctx context.Context, source Source, commands <-chan string
 		case command, ok := <-commands:
 			if !ok {
 				return fail(errors.New("录屏控制已关闭"))
+			}
+			if command == "mic-on" || command == "mic-off" {
+				publish(Update{Command: command, Err: source.Command(ctx, command)})
+				continue
 			}
 			if command != "pause" && command != "resume" && command != "finish" {
 				return fail(errors.New("录屏操作无效"))

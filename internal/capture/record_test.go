@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"io"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -18,6 +19,7 @@ func TestRecordingStatusProtocol(t *testing.T) {
 		{`{"fps":60,"captured":-1}`, false},
 		{`{"fps":999}`, false},
 		{`{"fps":60,"width":999999999}`, false},
+		{`{"fps":60,"audioReceived":4}`, false},
 		{`{`, false},
 	} {
 		header := make([]byte, 16)
@@ -34,9 +36,30 @@ func TestRecordingStatusProtocol(t *testing.T) {
 }
 func TestRecordingOptions(t *testing.T) {
 	o := RecordingOptions{Path: filepath.Join(t.TempDir(), "video.mp4"), FPS: 60, MaxEdge: 1920}
-	if _, err := o.Arguments(); err != nil {
-		t.Fatal(err)
+	args, err := o.Arguments()
+	if err != nil || slices.Contains(args, "--audio") {
+		t.Fatalf("video-only options: %v, %v", args, err)
 	}
+	o.Audio = RecordingPlayback | RecordingMicrophone
+	args, err = o.Arguments()
+	if RecordingAudioSupported() {
+		if err != nil || !slices.Equal(args[len(args)-2:], []string{"--audio", "3"}) {
+			t.Fatalf("mixed audio options: %v, %v", args, err)
+		}
+	} else if err == nil {
+		t.Fatal("audio enabled on an unsupported platform")
+	}
+	o.Audio = 4
+	if _, err := o.Arguments(); err == nil {
+		t.Fatal("unknown audio source")
+	}
+	o.Audio = 0
+	o.LiveMicrophone = true
+	args, err = o.Arguments()
+	if RecordingAudioSupported() && (err != nil || !slices.Equal(args[len(args)-2:], []string{"--audio", "4"})) {
+		t.Fatalf("live microphone with initial audio off: %v, %v", args, err)
+	}
+	o.LiveMicrophone = false
 	o.FPS = 120
 	if _, err := o.Arguments(); err == nil {
 		t.Fatal("unbounded frame rate")

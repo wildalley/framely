@@ -23,12 +23,13 @@ func TestRecordingSetupSurvivesRestartAndRejectsInvalidHistory(t *testing.T) {
 		t.Skip("XDG configuration fixture")
 	}
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	setup := recordingSetup{Selection: testRecordingSelection(), FPS: "30", Quality: "1440p"}
+	setup := recordingSetup{Selection: testRecordingSelection(), FPS: "30", Quality: "1440p", MutePlayback: true, Microphone: true}
 	if err := saveRecordingSetup(setup); err != nil {
 		t.Fatal(err)
 	}
 	loaded := loadRecordingSetup()
-	if loaded.Selection == nil || *loaded.Selection != *setup.Selection || loaded.FPS != "30" || loaded.Quality != "1440p" {
+	if loaded.Selection == nil || *loaded.Selection != *setup.Selection || loaded.FPS != "30" || loaded.Quality != "1440p" ||
+		!loaded.MutePlayback || !loaded.Microphone {
 		t.Fatalf("lost recording history: %+v", loaded)
 	}
 	path, _ := recordingSetupPath()
@@ -41,7 +42,7 @@ func TestRecordingSetupSurvivesRestartAndRejectsInvalidHistory(t *testing.T) {
 			t.Fatal(err)
 		}
 		loaded := loadRecordingSetup()
-		if loaded.Selection != nil || loaded.FPS != "60" || loaded.Quality != "1080p" {
+		if loaded.Selection != nil || loaded.FPS != "60" || loaded.Quality != "1080p" || loaded.MutePlayback || loaded.Microphone {
 			t.Fatalf("invalid history was not repaired: %+v", loaded)
 		}
 	}

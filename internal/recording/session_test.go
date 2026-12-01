@@ -93,6 +93,27 @@ func TestSessionPublishesAfterFinishAndWriterClose(t *testing.T) {
 	}
 }
 
+func TestRejectedMicrophoneChangeStillSavesRecording(t *testing.T) {
+	session, source := newTestSession(t)
+	failure := errors.New("microphone unavailable")
+	source.commandErrors = map[string]error{"mic-on": failure}
+	commands := make(chan string, 3)
+	commands <- "mic-on"
+	commands <- "mic-off"
+	commands <- "finish"
+	var updates []Update
+	result, err := session.Run(context.Background(), source, commands, func(update Update) {
+		updates = append(updates, update)
+	})
+	if err != nil || !result.Status.Finished {
+		t.Fatalf("microphone error interrupted the recording: %v", err)
+	}
+	if len(updates) != 3 || updates[1].Command != "mic-on" || !errors.Is(updates[1].Err, failure) ||
+		updates[2].Command != "mic-off" || updates[2].Err != nil {
+		t.Fatalf("unexpected microphone acknowledgements: %+v", updates)
+	}
+}
+
 func TestSessionPreparationAndPreStartCancellationRemoveStaging(t *testing.T) {
 	for _, run := range []bool{false, true} {
 		session, source := newTestSession(t)
