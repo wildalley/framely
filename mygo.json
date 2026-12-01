@@ -2,7 +2,7 @@
   "name": "Framely",
   "slug": "framely",
   "identifier": "io.screenpin.desktop",
-  "version": "0.4.8",
+  "version": "0.5.0",
   "main": "./cmd/framely",
   "out": "build/native",
   "icon": "assets/app-icon.png",
