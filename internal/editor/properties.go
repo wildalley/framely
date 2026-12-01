@@ -196,7 +196,7 @@ func (a *App) drawColorDot(c *ui.Context, col string, chosen bool, size, dotR, r
 	if name == "" {
 		name = col
 	}
-	b := ui.Button(c.Key("color-"+col), "").Size(size, size).Padding(0).Radius(size / 2).Shrink(0).
+	b := ui.Button(c.Key("color-"+col), "").Size(size, size).Padding(0).Radius(size/2).Shrink(0).
 		Background(ui.Transparent).Border(0, ui.Transparent).Label("颜色 " + name).Tooltip(name)
 	hovered := b.Hovered()
 	fill := ui.Hex(col)

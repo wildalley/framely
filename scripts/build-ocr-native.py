@@ -20,6 +20,8 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 ORT_VERSION = "1.31.1"
+# ONNX Runtime stopped publishing Intel macOS binaries after 1.23.2.
+ORT_VERSION_OVERRIDES = {("darwin", "amd64"): "1.23.2"}
 
 NUGET_RIDS = {
     ("linux", "amd64"): "linux-x64",
@@ -67,7 +69,7 @@ def extract_nupkg(nupkg_path, dest_sdk, rid):
                     shutil.copyfileobj(src, dst)
 
 
-def ensure_ort_sdk(goos, goarch, explicit_dir):
+def ensure_ort_sdk(goos, goarch, explicit_dir, version):
     if explicit_dir:
         sdk = Path(explicit_dir).resolve()
         if not (sdk / "include/onnxruntime_c_api.h").is_file():
@@ -77,13 +79,13 @@ def ensure_ort_sdk(goos, goarch, explicit_dir):
     rid = NUGET_RIDS[(goos, goarch)]
     cache_root = ROOT / "build/ort-sdk"
     cache_root.mkdir(parents=True, exist_ok=True)
-    extracted = cache_root / f"onnxruntime-{rid}-{ORT_VERSION}"
+    extracted = cache_root / f"onnxruntime-{rid}-{version}"
     if (extracted / "include/onnxruntime_c_api.h").is_file():
         return extracted
 
-    nupkg = cache_root / f"Microsoft.ML.OnnxRuntime.{ORT_VERSION}.nupkg"
+    nupkg = cache_root / f"Microsoft.ML.OnnxRuntime.{version}.nupkg"
     if not nupkg.is_file():
-        url = f"https://www.nuget.org/api/v2/package/Microsoft.ML.OnnxRuntime/{ORT_VERSION}"
+        url = f"https://www.nuget.org/api/v2/package/Microsoft.ML.OnnxRuntime/{version}"
         print(f"Downloading {url} ...", flush=True)
         tmp = nupkg.with_suffix(".tmp")
         urllib.request.urlretrieve(url, tmp)
@@ -186,19 +188,37 @@ def copy_ort_libs(sdk, dest, goos):
     return copied
 
 
+def msvc_linker():
+    """Return MSVC's link.exe, skipping MSYS/Git coreutils `link` that may shadow it on PATH."""
+    for entry in os.environ.get("PATH", "").split(os.pathsep):
+        cand = Path(entry) / "link.exe"
+        lowered = str(cand).lower().replace("/", "\\")
+        if "msys" in lowered or "cygwin" in lowered or "\\git\\usr\\" in lowered:
+            continue
+        if cand.is_file():
+            return cand
+    return None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ort-dir", help="Path to an already extracted official ONNX Runtime SDK directory")
+    parser.add_argument("--ort-version", help="Override the ONNX Runtime NuGet version for this target")
     parser.add_argument("--models-dir", help="Path to PP-OCRv6 ONNX models directory")
     parser.add_argument("--out", help="Output directory (defaults to resources/<os>-<arch>/workers/framely-ocr)")
     args = parser.parse_args()
 
     goos, goarch = host_target()
-    sdk = ensure_ort_sdk(goos, goarch, args.ort_dir)
+    ort_version = args.ort_version or ORT_VERSION_OVERRIDES.get((goos, goarch), ORT_VERSION)
+    sdk = ensure_ort_sdk(goos, goarch, args.ort_dir, ort_version)
     models_src = find_existing_models(args.models_dir, goos, goarch)
 
     env = os.environ.copy()
     env["ORT_INCLUDE_DIR"] = str(sdk / "include")
+    if goos == "windows" and "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER" not in env:
+        linker = msvc_linker()
+        if linker is not None:
+            env["CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER"] = str(linker)
     manifest_toml = ROOT / "workers/ocr-native/Cargo.toml"
     subprocess.run(["cargo", "build", "--release", "--manifest-path", str(manifest_toml)], env=env, check=True)
 
@@ -238,7 +258,7 @@ def main():
     (staging / "manifest.json").write_text(json.dumps({
         "protocol": 2,
         "engine": "native-rust-ort",
-        "onnxruntime": ORT_VERSION,
+        "onnxruntime": ort_version,
         "models": "PP-OCRv6-small",
         "offline": True,
         "translate": 1,
