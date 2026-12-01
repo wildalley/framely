@@ -309,7 +309,7 @@ func (v *scrollWindow) view(c *ui.Context) {
 			} else {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(10, 12).Radius(8).Background(t.Surface).Border(1, t.Border).Children(func() {
 					ui.Box(c).Size(8, 8).Radius(4).Background(v.overlayStatusDot(t)).Shrink(0)
-					ui.Text(c, fmt.Sprintf("已拼接高度：%d px", v.height)).Font("monospace").FontWeight(600)
+					ui.Text(c, fmt.Sprintf("已拼接高度：%d px", v.height)).FontFeatures("tnum").FontWeight(600)
 				})
 			}
 			auto := ui.Checkbox(c.Key("automatic"), &v.automatic, "自动向下滚动").Disabled(v.loading || v.busy || !v.canAuto || v.sourceEnded || v.running && !v.autoGranted)

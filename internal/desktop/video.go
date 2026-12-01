@@ -462,7 +462,7 @@ func (v *videoWindow) recordView(c *ui.Context) {
 	}
 	if v.running || v.status.Finished {
 		ui.Column(c).FillWidth().Padding(10, 12).Gap(4).Radius(8).Background(c.Theme().Surface).Border(1, c.Theme().Border).Children(func() {
-			ui.Text(c, clock(v.status.ElapsedMS)).FontSize(32).Font("monospace")
+			ui.Text(c, clock(v.status.ElapsedMS)).FontSize(32).FontWeight(500).FontFeatures("tnum")
 			encoder := v.status.Encoder
 			if encoder == "mpeg4" {
 				encoder = "MPEG-4 软件编码"
@@ -765,7 +765,7 @@ func (v *videoWindow) barView(c *ui.Context) {
 			ui.Box(c).Size(6, 6).Radius(3).Background(dot).Shrink(0)
 			ui.Column(c).Gap(1).Children(func() {
 				ui.Text(c, state).FontSize(11).TextColor(t.TextMuted).SingleLine()
-				ui.Text(c, clock(v.status.ElapsedMS)).Font("monospace").FontSize(16).FontWeight(600).SingleLine()
+				ui.Text(c, clock(v.status.ElapsedMS)).FontFeatures("tnum").FontSize(16).FontWeight(600).SingleLine()
 			})
 		})
 		ui.Box(c).Size(1, 24).Background(t.Border).Shrink(0)

@@ -372,7 +372,7 @@ func (a *App) bottomBar(c *ui.Context, width float32) ui.Element {
 
 			zoomText := fmt.Sprintf("%d%%", int(math.Round(a.displayZoom*100)))
 			zoomBtn := ui.Button(c.Key("zoom"), zoomText).Height(30).Padding(0, 8).Radius(7).
-				Font("monospace").FontSize(12).TextColor(t.TextMuted).Shrink(0).
+				FontFeatures("tnum").FontSize(12).TextColor(t.TextMuted).Shrink(0).
 				Border(0, ui.Transparent).Label("缩放比例").
 				Tooltip(fmt.Sprintf("%d × %d px · 点击调整缩放", a.image.Width, a.image.Height))
 			zbg := ui.Transparent

@@ -28,8 +28,12 @@ type drag struct {
 }
 
 // handleRadius is the size of the selection's handles on screen, whatever
-// the zoom, so they stay crisp yet easy to grab on large images.
-const handleRadius = 5.5
+// the zoom, so they stay crisp on large images; handleGrab is how far from a
+// handle's center the pointer still takes it, so small handles stay easy to grab.
+const (
+	handleRadius = 4.5
+	handleGrab   = 8.5
+)
 
 // beginGesture opens the transaction of a drag, with a list of its own
 // that the drag changes in place (see doc.History).
@@ -92,7 +96,7 @@ func (a *App) handleAt(x, y float32, zoom float64) (doc.Handle, bool) {
 	if sel == nil {
 		return "", false
 	}
-	closest, distance := doc.Handle(""), float64(handleRadius+3)
+	closest, distance := doc.Handle(""), float64(handleGrab)
 	for h, p := range handles(sel, zoom) {
 		d := math.Hypot(float64(x)-p.X, float64(y)-p.Y)
 		if d < distance || d == distance && (closest == "" || h < closest) {
@@ -407,11 +411,11 @@ func drawSelection(p *ui.Painter, r ui.Rect, an *doc.Annotation, zoom float64, a
 	}
 	for _, h := range handles(an, zoom) {
 		cx, cy := r.X+float32(h.X), r.Y+float32(h.Y)
-		halo := (&ui.Path{}).Circle(cx, cy, handleRadius+1.2)
-		p.StrokePath(halo, 1, ui.RGBA(0, 0, 0, .28))
+		halo := (&ui.Path{}).Circle(cx, cy, handleRadius+1.5)
+		p.FillPath(halo, ui.RGBA(0, 0, 0, .16))
 		circle := (&ui.Path{}).Circle(cx, cy, handleRadius)
 		p.FillPath(circle, ui.RGBA(255, 255, 255, 1))
-		p.StrokePath(circle, 2, accent)
+		p.StrokePath(circle, 1.5, accent)
 	}
 }
 

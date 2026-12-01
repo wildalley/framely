@@ -186,7 +186,7 @@ func (a *App) inlineSlider(c *ui.Context, key, label string, value, lo, hi float
 			a.slidingKey = ""
 			a.history.End()
 		}
-		ui.Textf(c, "%d%s", int(math.Round(value)), suffix).Font("monospace").FontSize(11).TextColor(c.Theme().TextMuted).Width(30).Shrink(0)
+		ui.Textf(c, "%d%s", int(math.Round(value)), suffix).FontFeatures("tnum").FontSize(11).TextColor(c.Theme().TextMuted).Width(34).SingleLine().Shrink(0)
 	})
 }
 

@@ -52,7 +52,7 @@ func (a *App) slider(c *ui.Context, key, label string, value, lo, hi float64, su
 	ui.Column(c).Gap(4).Children(func() {
 		ui.Row(c).Justify(ui.SpaceBetween).Children(func() {
 			ui.Text(c, label).TextColor(c.Theme().TextMuted).FontSize(12)
-			ui.Textf(c, "%d%s", int(math.Round(value)), suffix).Font("monospace").FontSize(12)
+			ui.Textf(c, "%d%s", int(math.Round(value)), suffix).FontFeatures("tnum").FontSize(12)
 		})
 		v := value
 		s := ui.SliderBase(c.Key(key), &v, lo, hi).Step(1).Label(label).FillWidth().Height(22).Padding(0, 6)

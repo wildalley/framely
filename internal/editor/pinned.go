@@ -89,7 +89,7 @@ func (a *App) pinCapsule(c *ui.Context) {
 					a.Copy()
 				}
 				zoom := ui.Button(c.Key("pin-zoom"), fmt.Sprintf("%d%%", int(math.Round(a.displayZoom*100)))).
-					Height(32).Padding(0, 6).Radius(16).FontSize(12).Font("monospace").
+					Height(32).Padding(0, 6).Radius(16).FontSize(12).FontFeatures("tnum").
 					Border(0, ui.Transparent).
 					Label("缩放到 100%").Tooltip("滚轮缩放；点击回到 100%")
 				bg := ui.Transparent

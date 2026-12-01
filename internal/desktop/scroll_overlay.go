@@ -142,7 +142,7 @@ func (v *scrollWindow) previewOverlayView(c *ui.Context) {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Size(6, 6).Radius(3).Background(dot).Shrink(0)
 			ui.Text(c, "实时预览").FontSize(12).FontWeight(600).Grow(1).SingleLine()
-			ui.Text(c, fmt.Sprintf("%d px", v.height)).Font("monospace").FontSize(11).TextColor(t.TextMuted).SingleLine()
+			ui.Text(c, fmt.Sprintf("%d px", v.height)).FontFeatures("tnum").FontSize(11).TextColor(t.TextMuted).SingleLine()
 		})
 		ui.Box(c.Key("scroll-live-preview")).Grow(1).MinHeight(0).FillWidth().
 			Radius(8).Clip().Background(t.Surface).Border(1, t.Border).

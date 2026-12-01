@@ -199,7 +199,6 @@ func (v *settingsWindow) sidebar(c *ui.Context) {
 				}
 			}
 		})
-		ui.Text(c, "MyGo 原生桌面引擎").FontSize(11).TextColor(t.TextMuted).Padding(0, 6)
 	})
 }
 
