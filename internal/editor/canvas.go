@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/wildalley/framely/internal/brand"
 	"github.com/wildalley/framely/internal/doc"
 	"github.com/wildalley/framely/internal/render"
 )
@@ -27,8 +28,8 @@ type drag struct {
 }
 
 // handleRadius is the size of the selection's handles on screen, whatever
-// the zoom, so they stay easy to grab on large images.
-const handleRadius = 7
+// the zoom, so they stay crisp yet easy to grab on large images.
+const handleRadius = 5.5
 
 // beginGesture opens the transaction of a drag, with a list of its own
 // that the drag changes in place (see doc.History).
@@ -130,7 +131,7 @@ func (a *App) canvasInput(ev ui.InputEvent, zoom float64) bool {
 		return a.pointerDown(ev, zoom)
 	case ui.InputPointerMove:
 		if a.drag != nil {
-			a.dragTo(a.toImage(ev.X, ev.Y, zoom))
+			a.dragTo(a.toImage(ev.X, ev.Y, zoom), false)
 			return true
 		}
 		a.hoverCursor = a.cursorAt(ev.X, ev.Y, zoom)
@@ -145,7 +146,7 @@ func (a *App) canvasInput(ev ui.InputEvent, zoom float64) bool {
 				}
 				return true
 			}
-			a.dragTo(a.toImage(ev.X, ev.Y, zoom))
+			a.dragTo(a.toImage(ev.X, ev.Y, zoom), true)
 			a.finishDrag()
 			return true
 		}
@@ -196,8 +197,11 @@ func (a *App) pointerDown(ev ui.InputEvent, zoom float64) bool {
 		// A double click on the empty image would maximize the window.
 		return ev.Clicks >= 2
 	}
-	if a.tool == doc.ToolMosaic && a.mosaic == nil {
-		return true
+	if a.tool == doc.ToolMosaic {
+		if !a.canMosaic() {
+			return true
+		}
+		a.ensureMosaic()
 	}
 	an := doc.New(a.tool, p, a.styles[a.tool])
 	a.beginGesture(append(slices.Clone(list), an))
@@ -213,7 +217,7 @@ func (a *App) pointerDown(ev ui.InputEvent, zoom float64) bool {
 	return true
 }
 
-func (a *App) dragTo(p doc.Point) {
+func (a *App) dragTo(p doc.Point, final bool) {
 	w := a.working()
 	if w == nil {
 		return
@@ -228,8 +232,16 @@ func (a *App) dragTo(p doc.Point) {
 	case dragDraw:
 		switch {
 		case w.Type.Freehand():
-			if last := w.Points[len(w.Points)-1]; last != p {
-				w.Points = append(w.Points, p)
+			last := w.Points[len(w.Points)-1]
+			if final {
+				if last != p {
+					w.Points = append(w.Points, p)
+				}
+			} else {
+				minStep := math.Max(1.0, 1.5/math.Max(0.1, a.displayZoom))
+				if math.Hypot(p.X-last.X, p.Y-last.Y) >= minStep {
+					w.Points = append(w.Points, p)
+				}
 			}
 		case w.Type == doc.ToolArrow:
 			w.SetEnd(p)
@@ -272,7 +284,7 @@ func (a *App) finishDrag() {
 
 func (a *App) cursorAt(x, y float32, zoom float64) ui.Cursor {
 	if a.tool != doc.ToolSelect {
-		if a.tool == doc.ToolMosaic && a.mosaic == nil {
+		if a.tool == doc.ToolMosaic && !a.canMosaic() {
 			return ui.CursorNotAllowed
 		}
 		return ui.CursorCrosshair
@@ -333,17 +345,25 @@ func (a *App) setEditingText(s string) {
 func (a *App) canvas(c *ui.Context, zoom float64) ui.Element {
 	w := float32(float64(a.image.Width) * zoom)
 	h := float32(float64(a.image.Height) * zoom)
+	list := a.history.Present()
+	a.ensureMosaicFor(list)
 	scene := &render.Scene{
 		Image:       a.bitmap,
 		Mosaic:      a.mosaic,
 		Width:       a.image.Width,
 		Height:      a.image.Height,
-		Annotations: a.history.Present(),
+		Annotations: list,
 		Hidden:      a.editingID,
 		CornerRatio: a.history.ImageCornerRatio(),
 		Dimmer:      &a.dimmer,
+		Strokes:     &a.strokes,
 	}
 	box := ui.Box(c.Key("canvas")).Label("图片画布").Size(w, h).Cursor(a.hoverCursor).ContextMenu(a.contextMenu)
+	if c.Theme().Dark {
+		box.Border(1, ui.RGBA(255, 255, 255, .08)).Shadow(0, 10, 32, 0, ui.RGBA(0, 0, 0, .44))
+	} else {
+		box.Border(1, ui.RGBA(0, 0, 0, .07)).Shadow(0, 8, 26, 0, ui.RGBA(0, 0, 0, .12))
+	}
 	if a.drag != nil {
 		if a.drag.kind == dragResize {
 			box.Cursor(handleCursor(a.drag.handle))
@@ -362,7 +382,7 @@ func (a *App) canvas(c *ui.Context, zoom float64) ui.Element {
 				render.Draw(p, scene)
 			})
 			if sel := a.selectedAnnotation(); sel != nil && a.editingID == "" {
-				drawSelection(p, r, sel, zoom, p.Theme().Accent)
+				drawSelection(p, r, sel, zoom, brand.Selection(p.Theme().Dark))
 			}
 		})
 	})
@@ -383,13 +403,15 @@ func drawSelection(p *ui.Painter, r ui.Rect, an *doc.Annotation, zoom float64, a
 			LineTo(r.X+float32((b.X+b.W)*zoom), r.Y+float32((b.Y+b.H)*zoom)).
 			LineTo(r.X+float32(b.X*zoom), r.Y+float32((b.Y+b.H)*zoom)).
 			Close().Cap(ui.ButtCap).Dash(0, 6, 4)
-		p.StrokePath(outline, 2, accent)
+		p.StrokePath(outline, 1.5, accent)
 	}
 	for _, h := range handles(an, zoom) {
 		cx, cy := r.X+float32(h.X), r.Y+float32(h.Y)
+		halo := (&ui.Path{}).Circle(cx, cy, handleRadius+1.2)
+		p.StrokePath(halo, 1, ui.RGBA(0, 0, 0, .28))
 		circle := (&ui.Path{}).Circle(cx, cy, handleRadius)
 		p.FillPath(circle, ui.RGBA(255, 255, 255, 1))
-		p.StrokePath(circle, 3, accent)
+		p.StrokePath(circle, 2, accent)
 	}
 }
 

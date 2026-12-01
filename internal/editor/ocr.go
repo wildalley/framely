@@ -18,7 +18,9 @@ func (a *App) recognize(region bool) {
 	ctx, cancel := context.WithCancel(a.ctx)
 	a.ocrCancel = cancel
 	a.ocrRunning = true
-	px, mosaic, list := a.pixels, a.mosaicPx, annotationSnapshot(a.history.Present())
+	list := annotationSnapshot(a.history.Present())
+	a.ensureMosaicFor(list)
+	px, mosaic := a.pixels, a.mosaicPx
 	ratio := a.history.ImageCornerRatio()
 	lease := a.lease.Retain()
 	go func() {

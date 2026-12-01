@@ -43,11 +43,28 @@ type Config struct {
 	// TranslateBaseURL and TranslateModel set an OpenAI-compatible service.
 	TranslateBaseURL string `json:"translateBaseURL,omitempty"`
 	TranslateModel   string `json:"translateModel,omitempty"`
+	// Theme selects the UI color palette: "blue" (default) or "graphite".
+	Theme string `json:"theme,omitempty"`
+}
+
+const (
+	ThemeBlue     = "blue"
+	ThemeGraphite = "graphite"
+)
+
+// NormalizeTheme returns a valid UI theme identifier, defaulting to ThemeBlue.
+func NormalizeTheme(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case ThemeGraphite:
+		return ThemeGraphite
+	default:
+		return ThemeBlue
+	}
 }
 
 // Default is the configuration of a first launch.
 func Default() Config {
-	return Config{CaptureShortcut: DefaultShortcut, AutomaticScroll: runtime.GOOS == "windows"}
+	return Config{CaptureShortcut: DefaultShortcut, AutomaticScroll: runtime.GOOS == "windows", Theme: ThemeBlue}
 }
 
 // Path is where the configuration is kept: ~/.config/framely/config.json
@@ -83,6 +100,11 @@ func Load() (c Config, repaired bool) {
 		c.RecordDir = ""
 		repaired = true
 	}
+	normalizedTheme := NormalizeTheme(c.Theme)
+	if c.Theme != "" && c.Theme != normalizedTheme {
+		repaired = true
+	}
+	c.Theme = normalizedTheme
 	// Preserve an old endpoint for correction; never switch its credentials
 	// to another service or discard unrelated shortcuts because of its URL.
 	if c.validateShortcuts() != nil {
@@ -163,7 +185,7 @@ func (c Config) Save() error {
 	if err != nil {
 		return errors.New("无法确定配置文件路径")
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return errors.New("创建配置目录失败: " + err.Error())
 	}
 	data, err := json.MarshalIndent(c, "", "  ")
@@ -175,6 +197,12 @@ func (c Config) Save() error {
 		return errors.New("保存临时配置失败: " + err.Error())
 	}
 	defer os.Remove(f.Name())
+	if runtime.GOOS != "windows" {
+		if err := f.Chmod(0o600); err != nil {
+			f.Close()
+			return errors.New("设置配置文件权限失败: " + err.Error())
+		}
+	}
 	if _, err := f.Write(data); err != nil {
 		f.Close()
 		return errors.New("保存临时配置失败: " + err.Error())

@@ -1,10 +1,16 @@
 package editor
 
 import (
+	"image"
+	"image/color"
+	"image/png"
 	"math"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/wildalley/framely/internal/brand"
 	"github.com/wildalley/framely/internal/config"
 	"github.com/wildalley/framely/internal/doc"
 )
@@ -19,7 +25,7 @@ func rectangleApp() *App {
 	return a
 }
 
-func TestStyleFlyoutFitsBesideTheRail(t *testing.T) {
+func TestStyleBarFitsAboveBottomDock(t *testing.T) {
 	for _, size := range [][2]int{{minWidth, minHeight}, {760, 400}, {1100, 700}} {
 		width, height := size[0], size[1]
 		for _, dark := range []bool{false, true} {
@@ -29,8 +35,12 @@ func TestStyleFlyoutFitsBesideTheRail(t *testing.T) {
 				tt.SetDark(dark)
 				tt.SetScale(scale)
 				panel, ok := tt.Find("快捷属性")
-				if !ok || panel.X < railWidth || panel.Y < topBarHeight || panel.Y+panel.H > float32(height)+.5 {
-					t.Fatalf("%v the style flyout is missing or outside the stage: %+v", size, panel)
+				if !ok || panel.X < 0 || panel.Y < 0 || panel.Y+panel.H > float32(height-bottomBarHeight)+.5 {
+					t.Fatalf("%v the style bar is missing or outside the bottom dock area: %+v", size, panel)
+				}
+				canvas, okCanvas := tt.Find("图片画布")
+				if !okCanvas || canvas.Y+canvas.H > panel.Y+.5 {
+					t.Fatalf("%v style bar overlaps canvas: canvas=%+v panel=%+v", size, canvas, panel)
 				}
 				for _, label := range []string{"颜色 红色", "颜色 白色", "粗细 细", "粗细 粗", "边角 直角", "边角 大圆角", "不透明度", "更多样式"} {
 					r, ok := tt.Find(label)
@@ -109,5 +119,93 @@ func TestStyleFlyoutFollowsToolAndSelection(t *testing.T) {
 	}
 	if a.panel != PanelStyle {
 		t.Fatal("更多样式 did not open the full style popover")
+	}
+}
+
+func TestSelectedColorDotIsGeometricallyCentered(t *testing.T) {
+	for _, scale := range []float32{1, 1.5, 2} {
+		a := rectangleApp()
+		tt := ui.NewTester(a.view, 760, 420)
+		tt.SetScale(scale)
+		img := tt.Image()
+		r, ok := tt.Find("颜色 红色")
+		if !ok || r.W <= 0 || r.H <= 0 {
+			t.Fatalf("missing red dot: %+v", r)
+		}
+		minX, minY, maxX, maxY := img.Bounds().Max.X, img.Bounds().Max.Y, -1, -1
+		for y := int(r.Y * scale); y < int((r.Y+r.H)*scale); y++ {
+			for x := int(r.X * scale); x < int((r.X+r.W)*scale); x++ {
+				px := img.RGBAAt(x, y)
+				if px.R > 190 && px.G < 110 && px.B < 110 {
+					minX, minY, maxX, maxY = min(minX, x), min(minY, y), max(maxX, x), max(maxY, y)
+				}
+			}
+		}
+		cx := float64(minX+maxX+1) / 2 / float64(scale)
+		cy := float64(minY+maxY+1) / 2 / float64(scale)
+		wantX, wantY := float64(r.X+r.W/2), float64(r.Y+r.H/2)
+		if maxX < 0 || math.Abs(cx-wantX) > 0.75 || math.Abs(cy-wantY) > 0.75 {
+			t.Fatalf("scale=%g red color dot center (%g,%g) drifted from button center (%g,%g)", scale, cx, cy, wantX, wantY)
+		}
+		a.release()
+	}
+}
+
+func TestRenderEditorRedesignSnapshots(t *testing.T) {
+	out := os.Getenv("SCREENPIN_UI_SCREENSHOTS")
+	if out == "" {
+		return
+	}
+	defer brand.SetScheme(brand.SchemeBlue)
+	if err := os.MkdirAll(out, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sample := image.NewRGBA(image.Rect(0, 0, 760, 440))
+	for y := 0; y < 440; y++ {
+		for x := 0; x < 760; x++ {
+			c := color.RGBA{252, 252, 253, 255}
+			if y < 44 {
+				c = color.RGBA{242, 243, 246, 255}
+			} else if y == 44 {
+				c = color.RGBA{226, 227, 232, 255}
+			} else if x >= 40 && x <= 340 && y >= 84 && y <= 380 {
+				c = color.RGBA{246, 247, 250, 255}
+			} else if x >= 380 && x <= 720 && y >= 84 && y <= 380 {
+				c = color.RGBA{248, 249, 252, 255}
+			}
+			sample.SetRGBA(x, y, c)
+		}
+	}
+	for _, tc := range []struct {
+		name   string
+		scheme brand.Scheme
+		dark   bool
+	}{
+		{"editor-blue-light", brand.SchemeBlue, false},
+		{"editor-graphite-dark", brand.SchemeGraphite, true},
+	} {
+		brand.SetScheme(tc.scheme)
+		a := New(config.Default())
+		a.image = &doc.Image{Width: 760, Height: 440}
+		a.bitmap = ui.NewBitmap(sample)
+		a.OnCapture = func() {}
+		a.OnScroll = func() {}
+		a.OnRecord = func() {}
+		a.OnSettings = func() {}
+		r := doc.New(doc.ToolRectangle, doc.Point{X: 390, Y: 100}, doc.DefaultStyle(doc.ToolRectangle))
+		r.Width, r.Height = 310, 220
+		a.history.Reset([]doc.Annotation{r})
+		a.selected = r.ID
+		tt := ui.NewTester(a.view, 860, 560)
+		tt.SetDark(tc.dark)
+		f, err := os.Create(filepath.Join(out, tc.name+".png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(f, tt.Image()); err != nil {
+			t.Fatal(err)
+		}
+		_ = f.Close()
+		a.release()
 	}
 }

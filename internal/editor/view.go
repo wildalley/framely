@@ -100,24 +100,27 @@ func (a *App) view(c *ui.Context) {
 		return
 	}
 	ww, wh := c.Size()
-	stageW, stageH := max(1, ww-railWidth), max(1, wh-topBarHeight)
+	dockH := float32(bottomBarHeight)
+	if a.styleBarOpen() {
+		dockH += styleBarHeight
+	}
+	stageW, stageH := max(1, ww-16), max(1, wh-dockH-16)
 	z := math.Min(a.zoom, math.Min(float64(stageW)/float64(a.image.Width), float64(stageH)/float64(a.image.Height)))
 	a.displayZoom = z
-	ui.Column(c).Fill().Background(c.Theme().Background).Children(func() {
-		a.topBar(c, ww)
-		if a.closed || a.image == nil {
-			return // Closed from the top bar: the image is already released.
-		}
-		ui.Row(c.Key("body")).FillWidth().Grow(1).MinHeight(0).Children(func() {
-			styleAnchor := a.rail(c)
-			ui.Box(c.Key("stage")).Grow(1).FillHeight().MinWidth(0).Clip().Background(c.Theme().Surface).Children(func() {
-				ui.Column(c).Fill().AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-					a.canvas(c, z)
-				})
-				a.styleFlyout(c, stageW, stageH, z)
+
+	var styleAnchor ui.Element
+	ui.Column(c).Fill().Background(brand.Stage(c)).Children(func() {
+		ui.Box(c.Key("stage")).Grow(1).FillWidth().MinHeight(0).Padding(8).Clip().Background(brand.Stage(c)).DragWindow().Children(func() {
+			ui.Column(c).Fill().AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				a.canvas(c, z)
 			})
-			a.stylePopover(c, styleAnchor)
 		})
+		a.styleBar(c, ww)
+		styleAnchor = a.bottomBar(c, ww)
+		if a.closed || a.image == nil {
+			return
+		}
+		a.stylePopover(c, styleAnchor)
 	})
 }
 
@@ -198,7 +201,7 @@ func (a *App) shortcuts(c *ui.Context) {
 	}
 	for _, it := range toolItems {
 		if c.Shortcut(0, it.key) {
-			if it.tool == doc.ToolMosaic && a.mosaic == nil {
+			if it.tool == doc.ToolMosaic && !a.canMosaic() {
 				c.Toast("马赛克当前不可用")
 				continue
 			}
@@ -226,6 +229,9 @@ func (a *App) redo() {
 func (a *App) setTool(t doc.Tool) {
 	a.finishEditing()
 	a.tool = t
+	if t == doc.ToolMosaic {
+		a.ensureMosaic()
+	}
 	a.styleHidden = false
 	if t != doc.ToolSelect {
 		a.selected = ""
@@ -280,7 +286,7 @@ func iconButton(c *ui.Context, key string, svg *ui.SVG, label string, disabled b
 		bg = c.Theme().SurfaceHover
 	}
 	b.Background(bg)
-	return b.Children(func() { ui.Icon(c, svg).Size(18, 18).Shrink(0) })
+	return b.Children(func() { ui.Icon(c, svg).Size(17, 17).Shrink(0) })
 }
 
 func iconToggle(c *ui.Context, key string, svg *ui.SVG, label string, on *bool, disabled bool) ui.Element {
@@ -290,40 +296,72 @@ func iconToggle(c *ui.Context, key string, svg *ui.SVG, label string, on *bool, 
 	bg := ui.Transparent
 	switch {
 	case *on && !disabled:
-		// A soft accent tile and accent glyph mark the active tool.
+		// A soft accent tile with subtle border and accent glyph marks the active tool.
 		bg = brand.Soft(c)
-		b.TextColor(brand.Ink(c))
+		b.TextColor(brand.Ink(c)).Border(1, brand.Ink(c).Alpha(.16))
 	case b.Pressed():
 		bg = c.Theme().SurfacePressed
 	case b.Hovered():
 		bg = c.Theme().SurfaceHover
 	}
 	b.Background(bg)
-	return b.Children(func() { ui.Icon(c, svg).Size(18, 18).Shrink(0) })
+	return b.Children(func() { ui.Icon(c, svg).Size(17, 17).Shrink(0) })
 }
 
-// The image window: a slim top bar of image actions, a vertical rail of
-// annotation tools and the canvas. Style controls float over the canvas
-// only while a tool or an annotation has a style to change.
+// The image window keeps the canvas clear with no top bar or side rail:
+// all annotation tools, history, zoom and output actions live in one slim
+// bottom dock, with a contextual style bar docked directly above it whenever
+// a drawing tool or annotation is active.
 const (
-	topBarHeight = 44
-	railWidth    = 52
+	bottomBarHeight = 46
+	styleBarHeight  = 40
 )
 
 func toolbarDivider(c *ui.Context, key string) {
-	ui.Box(c.Key(key)).Width(1).Height(18).Margin(0, 4).Background(c.Theme().Border).Shrink(0)
+	ui.Box(c.Key(key)).Width(1).Height(18).Margin(0, 3).Background(c.Theme().Border).Shrink(0)
 }
 
-// textAction is a labelled top-bar button; it takes the toolbar's look and
-// moves to its overflow menu when the window is narrow.
-func textAction(c *ui.Context, key, text, label, tip string, disabled bool) ui.Element {
-	return ui.Button(c.Key(key), text).Height(32).Padding(0, 10).Radius(8).FontSize(13).Shrink(0).
-		Label(label).Tooltip(tip).Disabled(disabled)
-}
+func (a *App) bottomBar(c *ui.Context, width float32) ui.Element {
+	var styleAnchor ui.Element
+	t := c.Theme()
+	ui.Row(c.Key("bottom-bar")).FillWidth().Height(bottomBarHeight).Padding(0, 8).Gap(4).AlignItems(ui.Center).
+		Background(t.Background).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).DragWindow().Children(func() {
+		// Annotation tool strip on the left inside a subtle pill well.
+		ui.Row(c.Key("tools")).Role(ui.RoleToolbar).FocusGroup(ui.Horizontal).Label("标注工具").
+			Gap(1).Padding(2).Radius(9).Background(t.Surface).Border(1, t.Border.Alpha(.75)).
+			AlignItems(ui.Center).Shrink(0).Disabled(a.busy).Children(func() {
+			for _, it := range toolItems {
+				on := a.tool == it.tool
+				disabled := it.tool == doc.ToolMosaic && !a.canMosaic()
+				if iconToggle(c, "tool-"+string(it.tool), it.icon, it.label+" ("+it.char+")", &on, disabled).Changed() {
+					if it.tool == a.tool && it.tool != doc.ToolSelect {
+						// Clicking the active tool again toggles its contextual style bar.
+						a.styleHidden = !a.styleHidden
+					} else {
+						a.setTool(it.tool)
+					}
+				}
+			}
+		})
 
-func (a *App) topBar(c *ui.Context, width float32) {
-	ui.Row(c.Key("top-bar")).FillWidth().Height(topBarHeight).Padding(0, 6).Gap(4).AlignItems(ui.Center).
-		Background(c.Theme().Background).BorderWidth(0, 0, 1, 0).BorderColor(c.Theme().Border).DragWindow().Children(func() {
+		// Full appearance & image-corner popover right next to the drawing tools.
+		styleOpen := a.panel == PanelStyle
+		styleAnchor = iconToggle(c, "style", iconPalette, "样式", &styleOpen, a.busy).
+			Tooltip("样式与截图圆角")
+		if styleAnchor.Changed() {
+			if styleOpen {
+				if a.activeStyle() == nil {
+					a.appearanceTab = 1
+				} else {
+					a.appearanceTab = 0
+				}
+			}
+			a.togglePanel(PanelStyle)
+		}
+
+		toolbarDivider(c, "div-tools")
+
+		// History, zoom, capture extensions and export actions; overflows cleanly into More on narrow windows.
 		ui.Toolbar(c.Key("actions"), func() {
 			if iconButton(c, "undo", iconUndo, "撤销 ("+commandKey()+"+Z)", a.busy || !a.history.CanUndo()).Clicked() {
 				a.undo()
@@ -331,33 +369,29 @@ func (a *App) topBar(c *ui.Context, width float32) {
 			if iconButton(c, "redo", iconRedo, "重做 ("+commandKey()+"+Shift+Z)", a.busy || !a.history.CanRedo()).Clicked() {
 				a.redo()
 			}
-			if width >= 640 {
-				ui.Text(c, fmt.Sprintf("%d × %d · %d%%", a.image.Width, a.image.Height, int(math.Round(a.displayZoom*100)))).
-					FontSize(12).TextColor(c.Theme().TextMuted).MaxLines(1).Shrink(0).Margin(0, 6)
+
+			zoomText := fmt.Sprintf("%d%%", int(math.Round(a.displayZoom*100)))
+			zoomBtn := ui.Button(c.Key("zoom"), zoomText).Height(30).Padding(0, 8).Radius(7).
+				Font("monospace").FontSize(12).TextColor(t.TextMuted).Shrink(0).
+				Border(0, ui.Transparent).Label("缩放比例").
+				Tooltip(fmt.Sprintf("%d × %d px · 点击调整缩放", a.image.Width, a.image.Height))
+			zbg := ui.Transparent
+			if zoomBtn.Pressed() {
+				zbg = t.SurfacePressed
+			} else if zoomBtn.Hovered() {
+				zbg = t.SurfaceHover
 			}
-			ui.Spacer(c).Grow(1).MinWidth(0)
-			if textAction(c, "capture", "新截图", "新截图", "新截图 ("+commandKey()+"+Shift+S)", a.busy || a.OnCapture == nil).Clicked() {
-				a.OnCapture()
-			}
-			scrollTip := "长截图 (" + commandKey() + "+Shift+L)"
-			if a.selection != nil {
-				scrollTip = "长截图：沿用本次选区 (" + commandKey() + "+Shift+L)"
-			}
-			if textAction(c, "scroll", "长截图", "长截图", scrollTip, a.busy || a.OnScroll == nil).Clicked() {
-				a.OnScroll()
-			}
-			recordTip := "录制屏幕区域"
-			if a.selection != nil {
-				recordTip = "录屏：沿用本次选区"
-			}
-			if textAction(c, "record", "录屏", "录屏", recordTip, a.busy || a.OnRecord == nil).Clicked() {
-				a.OnRecord()
-			}
-			ocrText, ocrLabel := "取字", "识别文字"
+			zoomBtn.Background(zbg).Menu(a.zoomMenu)
+
+			toolbarDivider(c, "div-history")
+
+			ocrLabel := "识别文字"
+			ocrOn := a.ocrRunning
 			if a.ocrRunning {
-				ocrText, ocrLabel = "取消取字", "取消文字识别"
+				ocrLabel = "取消文字识别"
 			}
-			if textAction(c, "ocr", ocrText, ocrLabel, "识别当前图片中的文字 ("+commandKey()+"+Shift+O)；右键画布可框选识别", a.OnOCRResult == nil || a.busy).Clicked() {
+			if iconToggle(c, "ocr", iconOCR, ocrLabel, &ocrOn, a.OnOCRResult == nil || a.busy).
+				Tooltip("识别当前图片中的文字 (" + commandKey() + "+Shift+O)；右键画布可框选识别").Changed() {
 				if a.ocrRunning {
 					if a.ocrCancel != nil {
 						a.ocrCancel()
@@ -366,65 +400,49 @@ func (a *App) topBar(c *ui.Context, width float32) {
 					a.recognize(false)
 				}
 			}
-			toolbarDivider(c, "div-actions")
+
 			pinned := a.pinned
 			if iconToggle(c, "pin", iconPin, "钉在屏幕上", &pinned, false).Tooltip("钉在屏幕上：只留图片，置于最前").Changed() {
 				a.TogglePin()
 			}
+
 			iconButton(c, "save", iconDownload, "保存图片 ("+commandKey()+"+S)", a.busy).Menu(a.imageMenu)
+
+			toolbarDivider(c, "div-capture")
+
+			if iconButton(c, "capture", iconCapture, "新截图", a.busy || a.OnCapture == nil).
+				Tooltip("新截图 (" + commandKey() + "+Shift+S)").Clicked() {
+				a.OnCapture()
+			}
+			scrollTip := "长截图 (" + commandKey() + "+Shift+L)"
+			if a.selection != nil {
+				scrollTip = "长截图：沿用本次选区 (" + commandKey() + "+Shift+L)"
+			}
+			if iconButton(c, "scroll", iconScroll, "长截图", a.busy || a.OnScroll == nil).
+				Tooltip(scrollTip).Clicked() {
+				a.OnScroll()
+			}
+			recordTip := "录制屏幕区域"
+			if a.selection != nil {
+				recordTip = "录屏：沿用本次选区"
+			}
+			if iconButton(c, "record", iconRecord, "录屏", a.busy || a.OnRecord == nil).
+				Tooltip(recordTip).Clicked() {
+				a.OnRecord()
+			}
 			if iconButton(c, "settings", iconSettings, "设置与快捷键", a.OnSettings == nil).Clicked() {
 				a.OnSettings()
 			}
 		}).Label("图片操作").Grow(1).MinWidth(0).Height(36).Padding(0).Gap(2)
-		copy := ui.PrimaryButton(c.Key("copy"), "复制").Height(32).Padding(0, 14).Radius(8).Shrink(0).Disabled(a.busy).
+
+		copyBtn := ui.PrimaryButton(c.Key("copy"), "复制").Height(32).Padding(0, 14).Radius(8).Shrink(0).Disabled(a.busy).
 			Tooltip("复制图片 (" + commandKey() + "+C)")
-		if copy.Clicked() {
+		if copyBtn.Clicked() {
 			a.Copy()
 		}
 		if iconButton(c, "close", iconClose, "关闭图片", false).Clicked() {
 			a.Close()
 		}
-	})
-}
-
-// rail is the vertical tool bar. The tools scroll in short windows; the
-// style button stays at its foot and anchors the full appearance popover.
-func (a *App) rail(c *ui.Context) ui.Element {
-	var styleAnchor ui.Element
-	ui.Column(c.Key("rail")).Width(railWidth).FillHeight().Shrink(0).
-		Background(c.Theme().Background).BorderWidth(0, 1, 0, 0).BorderColor(c.Theme().Border).Children(func() {
-		ui.Scroll(c.Key("rail-tools")).FillWidth().Grow(1).MinHeight(0).Children(func() {
-			ui.Column(c.Key("tools")).Role(ui.RoleToolbar).FocusGroup(ui.Vertical).Label("标注工具").
-				FillWidth().Padding(8, 0).Gap(4).AlignItems(ui.Center).Disabled(a.busy).Children(func() {
-				for _, it := range toolItems {
-					on := a.tool == it.tool
-					disabled := it.tool == doc.ToolMosaic && a.mosaic == nil
-					if iconToggle(c, "tool-"+string(it.tool), it.icon, it.label+" ("+it.char+")", &on, disabled).Size(36, 36).Changed() {
-						if it.tool == a.tool && it.tool != doc.ToolSelect {
-							// Clicking the active tool again shows or hides its styles.
-							a.styleHidden = !a.styleHidden
-						} else {
-							a.setTool(it.tool)
-						}
-					}
-				}
-			})
-		})
-		ui.Column(c.Key("rail-foot")).FillWidth().Padding(4, 0, 8).AlignItems(ui.Center).Shrink(0).
-			BorderWidth(1, 0, 0, 0).BorderColor(c.Theme().Border).Children(func() {
-			styleOpen := a.panel == PanelStyle
-			styleAnchor = iconToggle(c, "style", iconPalette, "样式", &styleOpen, a.busy).Size(36, 36)
-			if styleAnchor.Changed() {
-				if styleOpen {
-					if a.activeStyle() == nil {
-						a.appearanceTab = 1
-					} else {
-						a.appearanceTab = 0
-					}
-				}
-				a.togglePanel(PanelStyle)
-			}
-		})
 	})
 	return styleAnchor
 }
@@ -442,6 +460,23 @@ func (a *App) stylePopover(c *ui.Context, anchor ui.Element) {
 		a.finishEditing()
 		a.panel = PanelNone
 	}
+}
+
+func (a *App) zoomMenu(m *ui.Menu) {
+	if m.Item("放大").Chosen() {
+		a.setZoom(a.displayZoom + 0.1)
+	}
+	if m.Item("缩小").Chosen() {
+		a.setZoom(a.displayZoom - 0.1)
+	}
+	if m.Item("100%").Chosen() {
+		a.setZoom(1)
+	}
+	if m.Item("适应屏幕").Chosen() {
+		a.zoomToScreen()
+	}
+	m.Separator()
+	m.Item(fmt.Sprintf("%d × %d px", a.image.Width, a.image.Height)).Disabled(true)
 }
 
 func (a *App) imageMenu(m *ui.Menu) {

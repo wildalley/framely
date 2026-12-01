@@ -55,12 +55,11 @@ func (a *App) slider(c *ui.Context, key, label string, value, lo, hi float64, su
 			ui.Textf(c, "%d%s", int(math.Round(value)), suffix).Font("monospace").FontSize(12)
 		})
 		v := value
-		s := ui.SliderBase(c.Key(key), &v, lo, hi).Step(1).Label(label).FillWidth().Height(20).Padding(0, 6)
+		s := ui.SliderBase(c.Key(key), &v, lo, hi).Step(1).Label(label).FillWidth().Height(22).Padding(0, 6)
+		hovered := s.Hovered() || s.Dragging()
 		s.Draw(func(p *ui.Painter, r ui.Rect) {
-			x := r.X + 6 + (r.W-12)*float32(clamp((v-lo)/(hi-lo), 0, 1))
-			p.Fill(ui.Rect{X: r.X + 6, Y: r.Y + r.H/2 - 2, W: r.W - 12, H: 4}, p.Theme().Border, 2)
-			p.Fill(ui.Rect{X: r.X + 6, Y: r.Y + r.H/2 - 2, W: x - r.X - 6, H: 4}, p.Theme().Accent, 2)
-			p.Fill(ui.Rect{X: x - 6, Y: r.Y + r.H/2 - 6, W: 12, H: 12}, p.Theme().Accent, 6)
+			frac := float32(clamp((v-lo)/(hi-lo), 0, 1))
+			drawSliderTrack(p, r, frac, 3.5, 5.5, hovered)
 		})
 		held := s.Pressed() || s.Dragging()
 		if s.Changed() {

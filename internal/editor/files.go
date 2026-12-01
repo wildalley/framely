@@ -110,7 +110,7 @@ func (s *PictureSlot) FromPixels(pixels *image.RGBA, title string) (Picture, err
 			return Picture{}, err
 		}
 	}
-	return Picture{image: doc.Image{Width: pixels.Rect.Dx(), Height: pixels.Rect.Dy(), Mime: "image/png", Name: title + ".png"}, pixels: pixels, mosaic: render.Pixelate(pixels), title: title, lease: lease}, nil
+	return Picture{image: doc.Image{Width: pixels.Rect.Dx(), Height: pixels.Rect.Dy(), Mime: "image/png", Name: title + ".png"}, pixels: pixels, title: title, lease: lease}, nil
 }
 
 func DecodePicture(data []byte, name string) (Picture, error) {
@@ -139,7 +139,7 @@ func DecodePicture(data []byte, name string) (Picture, error) {
 	if title == "" {
 		title = "截图"
 	}
-	return Picture{image: im, pixels: px, mosaic: render.Pixelate(px), title: title, lease: lease}, nil
+	return Picture{image: im, pixels: px, title: title, lease: lease}, nil
 }
 
 // ReadPicture accepts image bytes only. A corrupt image or .screenpin project

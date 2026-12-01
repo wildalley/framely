@@ -381,113 +381,134 @@ func (v *ocrWindow) view(c *ui.Context) {
 			v.copy(c, v.preview)
 		}
 	}
-	ui.Column(c).Fill().Padding(16).Gap(10).Children(func() {
+	t := c.Theme()
+	ui.Column(c).Fill().Background(t.Background).Children(func() {
 		subtitle := "离线识别 · 不上传图片"
 		if v.tab == 2 && v.offline {
 			subtitle = "本机离线翻译 · 不联网"
 		} else if v.tab == 2 && v.provider != "" {
 			subtitle = "译文由 " + v.provider + " 生成 · 只发送文字，不发送图片"
 		}
-		panelHeader(c, "提取文字", subtitle, func() {
-			if v.running && ui.Button(c, "取消识别").Clicked() {
-				if v.cancel != nil {
-					v.cancel()
+		// Streamlined header with divider.
+		ui.Column(c.Key("ocr-header")).FillWidth().Padding(12, 16, 8).Gap(8).
+			BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
+			panelHeader(c, "提取文字", subtitle, func() {
+				if v.running && ui.Button(c, "取消识别").Clicked() {
+					if v.cancel != nil {
+						v.cancel()
+					}
+					v.status = "正在取消…"
 				}
-				v.status = "正在取消…"
+			})
+			previousTab := v.tab
+			ui.Tabs(c, &v.tab, "选词复制", "全文编辑", "翻译")
+			if previousTab != v.tab {
+				v.sweep = ocrSweep{}
+				if v.tab == 2 && v.provider != "" && !v.running && !v.tr.running && v.tr.source != v.text {
+					v.startTranslate()
+				}
+			}
+			if previousTab == 1 && v.tab == 0 && v.text != v.selection.Text {
+				v.setText(v.text, false)
 			}
 		})
-		ui.Text(c, v.status).FontSize(12).TextColor(c.Theme().TextMuted).MaxLines(2)
-		previousTab := v.tab
-		ui.Tabs(c, &v.tab, "选词复制", "全文编辑", "翻译")
-		if previousTab != v.tab {
-			v.sweep = ocrSweep{}
-			if v.tab == 2 && v.provider != "" && !v.running && !v.tr.running && v.tr.source != v.text {
-				v.startTranslate()
-			}
-		}
-		if previousTab == 1 && v.tab == 0 && v.text != v.selection.Text {
-			v.setText(v.text, false)
-		}
-		if v.tab == 0 {
-			ui.Row(c).Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
-				if ui.Button(c, "全选").Disabled(len(v.rows) == 0).Clicked() {
-					v.selection.All(true)
-					v.refreshSelection()
-				}
-				if ui.Button(c, "反选").Disabled(len(v.rows) == 0).Clicked() {
-					v.selection.Invert()
-					v.refreshSelection()
-				}
-				if ui.Button(c, "清空").Disabled(v.selected == 0).Clicked() {
-					v.selection.All(false)
-					v.refreshSelection()
-				}
-				ui.Box(c).Width(1).Height(18).Margin(0, 2).Background(c.Theme().Border).Shrink(0)
-				charToggle := ui.Toggle(c, &v.characters, "单字").Tooltip("拆成单字，精确选择中文或符号")
-				if v.characters {
-					charToggle.Background(brand.Soft(c)).TextColor(brand.Ink(c)).Border(1, c.Theme().Accent)
-				}
-				if charToggle.Changed() {
-					v.sweep = ocrSweep{}
-					v.selection.SetCharacters(v.characters)
-					v.rows = v.selection.Rows()
-					v.anchor = -1
-					v.refreshSelection()
-				}
-			})
-			if len(v.rows) == 0 {
-				ui.Column(c).Grow(1).FillWidth().Justify(ui.Center).AlignItems(ui.Center).Gap(8).Children(func() {
-					ui.Text(c, "文字会出现在这里").FontSize(16)
-					ui.Text(c, "识别完成一部分，即可开始选词").FontSize(12).TextColor(c.Theme().TextMuted)
+
+		// Body content area.
+		ui.Column(c.Key("ocr-body")).Grow(1).MinHeight(0).FillWidth().Padding(12, 16).Gap(10).Children(func() {
+			if v.tab == 0 {
+				ui.Row(c).Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
+					if ui.Button(c, "全选").Disabled(len(v.rows) == 0).Clicked() {
+						v.selection.All(true)
+						v.refreshSelection()
+					}
+					if ui.Button(c, "反选").Disabled(len(v.rows) == 0).Clicked() {
+						v.selection.Invert()
+						v.refreshSelection()
+					}
+					if ui.Button(c, "清空").Disabled(v.selected == 0).Clicked() {
+						v.selection.All(false)
+						v.refreshSelection()
+					}
+					ui.Box(c).Width(1).Height(18).Margin(0, 2).Background(t.Border).Shrink(0)
+					charToggle := ui.Toggle(c, &v.characters, "单字").Tooltip("拆成单字，精确选择中文或符号")
+					if v.characters {
+						charToggle.Background(brand.Soft(c)).TextColor(brand.Ink(c)).Border(1, t.Accent)
+					}
+					if charToggle.Changed() {
+						v.sweep = ocrSweep{}
+						v.selection.SetCharacters(v.characters)
+						v.rows = v.selection.Rows()
+						v.anchor = -1
+						v.refreshSelection()
+					}
+					ui.Spacer(c).Grow(1).MinWidth(0)
+					if v.status != "" {
+						ui.Text(c, v.status).FontSize(11).TextColor(t.TextMuted).MaxLines(1)
+					}
 				})
-			} else {
-				v.sweepFrame(c)
-				v.hitUsed = 0
-				ui.List(c.Key("ocr-words"), &v.list, len(v.rows), func(row int) {
-					rangeRow := v.rows[row]
-					ui.Row(c).FillWidth().Wrap().Gap(6).Padding(4, 0).FocusGroup(ui.Horizontal | ui.Vertical).Label(fmt.Sprintf("文字块第 %d 组", row+1)).Children(func() {
-						for i := rangeRow[0]; i < rangeRow[1]; i++ {
-							t := &v.selection.Tokens[i]
-							chip := ui.Toggle(c.Key(fmt.Sprintf("word-%d", i)), &t.Selected, "").Label(fmt.Sprintf("文字块 %d：%s", i+1, t.Text)).MinHeight(34).Padding(7, 10).Radius(7).MaxWidthPercent(100)
-							if v.hitUsed == len(v.hits) {
-								v.hits = append(v.hits, ocrWordHit{})
-							}
-							hit := &v.hits[v.hitUsed]
-							hit.index = i
-							chip.Bind(&hit.handle)
-							v.hitUsed++
-							if t.Selected {
-								chip.Background(c.Theme().Accent).TextColor(c.Theme().AccentText).Border(1, c.Theme().Accent)
-							} else {
-								chip.Background(c.Theme().Surface).Border(1, c.Theme().Border)
-							}
-							chip.Children(func() { ui.Text(c, t.Text).MaxLines(3) })
-							if chip.Changed() {
-								if chip.ClickModifiers()&ui.Shift != 0 && v.anchor >= 0 {
-									v.selection.Range(v.anchor, i, t.Selected)
-								}
-								v.anchor = i
-								v.refreshSelection()
-							}
-						}
+				if len(v.rows) == 0 {
+					ui.Column(c).Grow(1).FillWidth().Justify(ui.Center).AlignItems(ui.Center).Gap(8).
+						Radius(10).Background(t.Surface).Border(1, t.Border).Children(func() {
+						ui.Text(c, "文字会出现在这里").FontSize(15).FontWeight(500)
+						ui.Text(c, "识别完成一部分，即可开始选词").FontSize(12).TextColor(t.TextMuted)
 					})
-				}).TrackScroll(&v.wordScroll).Grow(1).MinHeight(50).FillWidth().HandleInput(func(ev ui.InputEvent) bool { return v.sweepInput(c, ev) })
-			}
-			ui.Text(c, "拖动扫选（边缘自动滚动） / Shift 连选 · 方向键与空格").FontSize(12).MaxLines(2).TextColor(c.Theme().TextMuted)
-			ui.Column(c).FillWidth().Padding(10).Gap(5).Radius(8).Background(c.Theme().Surface).Border(1, c.Theme().Border).Children(func() {
-				ui.Text(c, fmt.Sprintf("已选 %d 块", v.selected)).FontSize(12).FontWeight(600)
-				preview := v.preview
-				if preview == "" {
-					preview = "选中的文字会按原文顺序组合"
+				} else {
+					v.sweepFrame(c)
+					v.hitUsed = 0
+					ui.Box(c.Key("ocr-words-frame")).Grow(1).MinHeight(50).FillWidth().Padding(8, 10).
+						Radius(10).Background(t.Surface).Border(1, t.Border).Children(func() {
+						ui.List(c.Key("ocr-words"), &v.list, len(v.rows), func(row int) {
+							rangeRow := v.rows[row]
+							ui.Row(c).FillWidth().Wrap().Gap(6).Padding(4, 0).FocusGroup(ui.Horizontal | ui.Vertical).Label(fmt.Sprintf("文字块第 %d 组", row+1)).Children(func() {
+								for i := rangeRow[0]; i < rangeRow[1]; i++ {
+									tk := &v.selection.Tokens[i]
+									chip := ui.Toggle(c.Key(fmt.Sprintf("word-%d", i)), &tk.Selected, "").Label(fmt.Sprintf("文字块 %d：%s", i+1, tk.Text)).MinHeight(32).Padding(6, 10).Radius(7).MaxWidthPercent(100)
+									if v.hitUsed == len(v.hits) {
+										v.hits = append(v.hits, ocrWordHit{})
+									}
+									hit := &v.hits[v.hitUsed]
+									hit.index = i
+									chip.Bind(&hit.handle)
+									v.hitUsed++
+									if tk.Selected {
+										chip.Background(t.Accent).TextColor(t.AccentText).Border(1, t.Accent)
+									} else {
+										chip.Background(t.Background).Border(1, t.Border)
+									}
+									chip.Children(func() { ui.Text(c, tk.Text).MaxLines(3) })
+									if chip.Changed() {
+										if chip.ClickModifiers()&ui.Shift != 0 && v.anchor >= 0 {
+											v.selection.Range(v.anchor, i, tk.Selected)
+										}
+										v.anchor = i
+										v.refreshSelection()
+									}
+								}
+							})
+						}).TrackScroll(&v.wordScroll).Fill().HandleInput(func(ev ui.InputEvent) bool { return v.sweepInput(c, ev) })
+					})
 				}
-				ui.Text(c, preview).MaxLines(2).FontSize(13)
-			})
-		} else if v.tab == 1 {
-			ui.TextArea(c.Key("ocr-text"), &v.text).Label("识别文字，可编辑后复制").Disabled(v.running).Grow(1).MinHeight(50).FillWidth()
-		} else {
-			v.translationView(c)
-		}
-		ui.Row(c).Wrap().Gap(8).Justify(ui.End).Children(func() {
+				ui.Column(c).FillWidth().Padding(8, 12).Gap(3).Radius(8).Background(t.Surface).Border(1, t.Border).Children(func() {
+					ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, fmt.Sprintf("已选 %d 块", v.selected)).FontSize(12).FontWeight(600)
+						ui.Text(c, "拖动扫选 / Shift 连选").FontSize(11).TextColor(t.TextMuted).MaxLines(1)
+					})
+					preview := v.preview
+					if preview == "" {
+						preview = "选中的文字会按原文顺序组合"
+					}
+					ui.Text(c, preview).MaxLines(2).FontSize(13)
+				})
+			} else if v.tab == 1 {
+				ui.TextArea(c.Key("ocr-text"), &v.text).Label("识别文字，可编辑后复制").Disabled(v.running).Grow(1).MinHeight(50).FillWidth()
+			} else {
+				v.translationView(c)
+			}
+		})
+
+		// Clean sticky footer bar.
+		ui.Row(c.Key("ocr-footer")).FillWidth().Wrap().Padding(10, 16).Gap(8).Justify(ui.End).
+			Background(t.Background).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Children(func() {
 			if v.tab == 2 {
 				if ui.Button(c, "复制原文").Disabled(strings.TrimSpace(v.text) == "").Clicked() {
 					v.copy(c, v.text)

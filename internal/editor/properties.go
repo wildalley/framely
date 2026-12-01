@@ -10,9 +10,6 @@ import (
 	"github.com/wildalley/framely/internal/doc"
 )
 
-// styleFlyoutWidth is the panel that opens beside the tool rail.
-const styleFlyoutWidth = 184
-
 var colorNames = map[string]string{
 	"#e5484d": "红色", "#ff8a3d": "橙色", "#f2c94c": "黄色", "#1f9d73": "绿色",
 	"#2383e2": "蓝色", "#7c5cff": "紫色", "#171717": "黑色", "#ffffff": "白色",
@@ -37,60 +34,46 @@ var fontPresets = []preset{{"小", 18}, {"中", 28}, {"大", 44}}
 
 var cornerPresets = []preset{{"直角", 0}, {"小圆角", .1}, {"大圆角", .3}}
 
-// styleFlyout opens beside the tool rail while the current tool or the
-// selected annotation has a style: color dots, thin/medium/thick, corner
-// presets and an opacity slider. Exact numbers stay in the full style
-// popover. It hides while drawing; clicking the active tool again or Esc
-// puts it away.
-func (a *App) styleFlyout(c *ui.Context, stageWidth, stageHeight float32, zoom float64) {
+// styleBarOpen reports whether the docked contextual style strip above the
+// bottom tool dock should be displayed.
+func (a *App) styleBarOpen() bool {
 	style := a.activeStyle()
-	if style == nil || a.drag != nil || a.styleHidden || a.panel == PanelStyle {
+	if style == nil || a.styleHidden || a.panel == PanelStyle {
+		return false
+	}
+	return a.styleTarget() != doc.ToolMosaic
+}
+
+// styleBar docks a slim single-row contextual inspector right above the bottom
+// dock whenever a drawing tool or selected annotation has editable style
+// properties, keeping the screenshot canvas completely unobstructed.
+func (a *App) styleBar(c *ui.Context, width float32) {
+	if !a.styleBarOpen() {
 		return
 	}
+	style := a.activeStyle()
 	target := a.styleTarget()
-	if target == doc.ToolMosaic {
-		return
-	}
+	sel := a.selectedAnnotation()
 	t := c.Theme()
-	panel := ui.Scroll(c.Key("properties")).Label("快捷属性").Absolute().Top(8).Width(styleFlyoutWidth).
-		MaxHeight(stageHeight-16).Padding(12).Gap(10).Radius(12).
-		Background(t.Background).Border(1, t.Border).Shadow(0, 8, 22, 0, ui.RGBA(7, 61, 65, .14)).
-		Disabled(a.busy)
-	if a.selectionUnderFlyout(stageWidth, stageHeight, zoom) {
-		panel.Right(8)
-	} else {
-		panel.Left(8)
-	}
-	panel.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Margin(0, 0, -6).Children(func() {
-			ui.Text(c, "颜色").FontSize(11).TextColor(c.Theme().TextMuted)
-			ui.Spacer(c).Grow(1)
-			more := ui.Button(c.Key("more-style"), "更多…").Height(20).Padding(0, 4).Radius(4).FontSize(11).
-				Border(0, ui.Transparent).TextColor(brand.Ink(c)).
-				Label("更多样式").Tooltip("全部样式与精确数值")
-			if more.Pressed() {
-				more.Background(t.SurfacePressed)
-			} else if more.Hovered() {
-				more.Background(t.SurfaceHover)
-			} else {
-				more.Background(ui.Transparent)
-			}
-			if more.Clicked() {
-				a.appearanceTab = 0
-				a.togglePanel(PanelStyle)
-			}
-		})
-		ui.Row(c.Key("colors")).FillWidth().Wrap().Gap(8).Children(func() {
+
+	ui.Row(c.Key("properties")).Label("快捷属性").FillWidth().Height(styleBarHeight).
+		Padding(0, 10).Gap(6).AlignItems(ui.Center).
+		Background(t.Surface).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).
+		Disabled(a.busy).Children(func() {
+		// Color palette dots with exact geometric centering.
+		ui.Row(c.Key("colors")).Gap(2).AlignItems(ui.Center).Shrink(0).Children(func() {
 			for _, col := range doc.Colors {
-				a.colorDot(c, col, strings.EqualFold(style.Color, col))
+				a.colorDotCompact(c, col, strings.EqualFold(style.Color, col))
 			}
 		})
+
+		toolbarDivider(c, "style-div-color")
+
+		// Stroke or font size presets.
 		if target == doc.ToolText {
-			flyoutCaption(c, "字号", fmt.Sprintf("%.0f", style.FontSize))
 			a.presetRow(c, "font", fontPresets, style.FontSize, func(v float64) float32 { return float32(v) / 4 }, glyphText,
 				func(v float64) { a.changeStyle(func(s *doc.Style) { s.FontSize = v }, false) })
 		} else {
-			flyoutCaption(c, "粗细", fmt.Sprintf("%.0f", style.StrokeWidth))
 			scale := float32(1)
 			if target == doc.ToolHighlighter {
 				scale = .25
@@ -98,65 +81,154 @@ func (a *App) styleFlyout(c *ui.Context, stageWidth, stageHeight float32, zoom f
 			a.presetRow(c, "stroke", strokePresets(target), style.StrokeWidth, func(v float64) float32 { return float32(v) * scale }, glyphLine,
 				func(v float64) { a.changeStyle(func(s *doc.Style) { s.StrokeWidth = v }, false) })
 		}
+
+		// Corner presets for rectangles.
 		if target == doc.ToolRectangle {
-			flyoutCaption(c, "边角", "")
 			a.presetRow(c, "corner", cornerPresets, style.CornerRatio, func(v float64) float32 { return float32(v) }, glyphCorner,
 				func(v float64) { a.changeStyle(func(s *doc.Style) { s.CornerRatio = v }, false) })
 		}
-		a.slider(c, "inline-opacity", "不透明度", style.Opacity*100, 10, 100, "%", func(v float64, live bool) {
+
+		toolbarDivider(c, "style-div-opacity")
+
+		// Compact inline opacity slider.
+		a.inlineSlider(c, "inline-opacity", "不透明度", style.Opacity*100, 10, 100, "%", func(v float64, live bool) {
 			a.changeStyle(func(s *doc.Style) { s.Opacity = v / 100 }, live)
 		})
-	})
-}
 
-// selectionUnderFlyout reports whether the selected annotation would sit
-// under the flyout at the stage's left while the right side has room, so
-// the flyout moves there rather than hide what is being styled.
-func (a *App) selectionUnderFlyout(stageWidth, stageHeight float32, zoom float64) bool {
-	sel := a.selectedAnnotation()
-	if sel == nil || a.image == nil {
-		return false
-	}
-	b := sel.Bounds()
-	left := (float64(stageWidth) - float64(a.image.Width)*zoom) / 2
-	start, end := left+b.X*zoom, left+(b.X+b.W)*zoom
-	reach := float64(8 + styleFlyoutWidth + 8)
-	return start < reach && float64(stageWidth)-end >= reach
-}
+		ui.Spacer(c).Grow(1).MinWidth(0)
 
-func flyoutCaption(c *ui.Context, caption, value string) {
-	ui.Row(c).FillWidth().Justify(ui.SpaceBetween).Margin(0, 0, -6).Children(func() {
-		ui.Text(c, caption).FontSize(11).TextColor(c.Theme().TextMuted)
-		if value != "" {
-			ui.Text(c, value).FontSize(11).Font("monospace").TextColor(c.Theme().TextMuted)
+		// Quick layer & delete controls when an annotation is selected and room permits.
+		if sel != nil && width >= 660 {
+			if compactIconButton(c, "quick-layer-down", iconDown, "下移一层").Clicked() {
+				a.moveLayer(-1)
+			}
+			if compactIconButton(c, "quick-layer-up", iconUp, "上移一层").Clicked() {
+				a.moveLayer(1)
+			}
+			if compactIconButton(c, "quick-delete", iconTrash, "删除 (Delete)").TextColor(t.Danger).Clicked() {
+				a.removeSelected()
+			}
+		}
+
+		more := ui.Button(c.Key("more-style"), "更多…").Height(26).Padding(0, 7).Radius(6).FontSize(12).Shrink(0).
+			Border(0, ui.Transparent).TextColor(brand.Ink(c)).
+			Label("更多样式").Tooltip("全部样式、精确数值与截图圆角")
+		if more.Pressed() {
+			more.Background(t.SurfacePressed)
+		} else if more.Hovered() {
+			more.Background(t.SurfaceHover)
+		} else {
+			more.Background(ui.Transparent)
+		}
+		if more.Clicked() {
+			a.appearanceTab = 0
+			a.togglePanel(PanelStyle)
 		}
 	})
 }
 
-func (a *App) colorDot(c *ui.Context, col string, chosen bool) {
+func compactIconButton(c *ui.Context, key string, svg *ui.SVG, label string) ui.Element {
+	b := ui.Button(c.Key(key), "").Size(26, 26).Padding(0).Radius(6).Center().Shrink(0).
+		Label(label).Tooltip(label).Border(0, ui.Transparent)
+	bg := ui.Transparent
+	if b.Pressed() {
+		bg = c.Theme().SurfacePressed
+	} else if b.Hovered() {
+		bg = c.Theme().SurfaceHover
+	}
+	b.Background(bg)
+	return b.Children(func() { ui.Icon(c, svg).Size(15, 15).Shrink(0) })
+}
+
+func drawSliderTrack(p *ui.Painter, r ui.Rect, frac float32, trackH, thumbR float32, hovered bool) {
+	t := p.Theme()
+	pad := thumbR + 1
+	trackW := max(1, r.W-pad*2)
+	x := r.X + pad + trackW*frac
+	cy := r.Y + r.H/2
+	p.Fill(ui.Rect{X: r.X + pad, Y: cy - trackH/2, W: trackW, H: trackH}, t.Border, trackH/2)
+	if activeW := x - (r.X + pad); activeW > 0 {
+		p.Fill(ui.Rect{X: r.X + pad, Y: cy - trackH/2, W: activeW, H: trackH}, t.Accent, trackH/2)
+	}
+	radius := thumbR
+	if hovered {
+		radius += 0.6
+	}
+	shadow := (&ui.Path{}).Circle(x, cy+0.8, radius+0.8)
+	p.FillPath(shadow, ui.RGBA(0, 0, 0, .16))
+	knob := (&ui.Path{}).Circle(x, cy, radius)
+	p.FillPath(knob, t.Background)
+	p.StrokePath(knob, 2, t.Accent)
+}
+
+func (a *App) inlineSlider(c *ui.Context, key, label string, value, lo, hi float64, suffix string, set func(v float64, live bool)) {
+	ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
+		v := value
+		s := ui.SliderBase(c.Key(key), &v, lo, hi).Step(1).Label(label).Tooltip(label).Width(66).Height(22).Padding(0, 6)
+		hovered := s.Hovered() || s.Dragging()
+		s.Draw(func(p *ui.Painter, r ui.Rect) {
+			frac := float32(clamp((v-lo)/(hi-lo), 0, 1))
+			drawSliderTrack(p, r, frac, 3, 5, hovered)
+		})
+		held := s.Pressed() || s.Dragging()
+		if s.Changed() {
+			if held {
+				if a.slidingKey == "" {
+					a.slidingKey = key
+					a.history.Begin()
+				}
+				set(v, true)
+			} else {
+				set(v, false)
+			}
+		}
+		if a.slidingKey == key && !held {
+			a.slidingKey = ""
+			a.history.End()
+		}
+		ui.Textf(c, "%d%s", int(math.Round(value)), suffix).Font("monospace").FontSize(11).TextColor(c.Theme().TextMuted).Width(30).Shrink(0)
+	})
+}
+
+func (a *App) drawColorDot(c *ui.Context, col string, chosen bool, size, dotR, ringR float32) {
 	t := c.Theme()
 	name := colorNames[col]
 	if name == "" {
 		name = col
 	}
-	b := ui.Button(c.Key("color-"+col), "").Size(30, 30).Padding(0).Radius(15).Center().
+	b := ui.Button(c.Key("color-"+col), "").Size(size, size).Padding(0).Radius(size / 2).Shrink(0).
 		Background(ui.Transparent).Border(0, ui.Transparent).Label("颜色 " + name).Tooltip(name)
-	if chosen {
-		b.Border(2, brand.Ink(c))
-	} else if b.Hovered() {
-		b.Background(t.SurfaceHover)
-	}
-	b.Children(func() {
-		edge := t.Text.Alpha(.15)
-		if t.Dark {
-			edge = t.Text.Alpha(.35) // Keeps the black dot visible on a dark panel.
+	hovered := b.Hovered()
+	fill := ui.Hex(col)
+	ringColor := brand.Ink(c)
+	b.Draw(func(p *ui.Painter, r ui.Rect) {
+		cx, cy := r.X+r.W/2, r.Y+r.H/2
+		if hovered && !chosen {
+			p.FillPath((&ui.Path{}).Circle(cx, cy, ringR+0.5), t.SurfaceHover)
 		}
-		ui.Box(c).Size(22, 22).Radius(11).Background(ui.Hex(col)).Border(1, edge)
+		if chosen {
+			p.StrokePath((&ui.Path{}).Circle(cx, cy, ringR), 1.8, ringColor)
+		}
+		dot := (&ui.Path{}).Circle(cx, cy, dotR)
+		p.FillPath(dot, fill)
+		edge := t.Text.Alpha(.18)
+		if t.Dark {
+			edge = t.Text.Alpha(.34)
+		}
+		p.StrokePath(dot, 1, edge)
 	})
 	if b.Clicked() {
 		a.finishEditing()
 		a.changeStyle(func(s *doc.Style) { s.Color = col }, false)
 	}
+}
+
+func (a *App) colorDotCompact(c *ui.Context, col string, chosen bool) {
+	a.drawColorDot(c, col, chosen, 22, 6.8, 9.6)
+}
+
+func (a *App) colorDot(c *ui.Context, col string, chosen bool) {
+	a.drawColorDot(c, col, chosen, 28, 9.0, 12.2)
 }
 
 type glyph int
@@ -167,20 +239,18 @@ const (
 	glyphText
 )
 
-// presetRow is a segmented control; the chosen preset is a raised tab. A
-// value set elsewhere to something in between chooses none.
+// presetRow is a compact segmented control; the chosen preset is highlighted.
 func (a *App) presetRow(c *ui.Context, key string, presets []preset, value float64, size func(float64) float32, kind glyph, set func(float64)) {
 	t := c.Theme()
-	ui.Row(c.Key(key)).FillWidth().Height(30).Gap(2).Padding(2).Radius(8).Background(t.Surface).Children(func() {
+	ui.Row(c.Key(key)).Height(26).Gap(1).Padding(2).Radius(7).Shrink(0).
+		Background(t.Background).Border(1, t.Border).Children(func() {
 		for _, p := range presets {
 			on := math.Abs(value-p.value) < 1e-3
 			name := map[string]string{"stroke": "粗细", "font": "字号", "corner": "边角"}[key]
-			b := ui.Toggle(c.Key(fmt.Sprintf("%s-%v", key, p.value)), &on, "").Grow(1).Height(26).Padding(0).Radius(6).Center().
+			b := ui.Toggle(c.Key(fmt.Sprintf("%s-%v", key, p.value)), &on, "").Size(24, 20).Padding(0).Radius(5).Center().Shrink(0).
 				Border(0, ui.Transparent).Label(name + " " + p.label).Tooltip(p.label)
-			if on && t.Dark {
-				b.Background(t.SurfacePressed)
-			} else if on {
-				b.Background(t.Background).Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, .12))
+			if on {
+				b.Background(brand.Soft(c)).Border(1, brand.Ink(c).Alpha(.18))
 			} else if b.Hovered() {
 				b.Background(t.SurfaceHover)
 			} else {
@@ -191,21 +261,27 @@ func (a *App) presetRow(c *ui.Context, key string, presets []preset, value float
 				ink = brand.Ink(c)
 			}
 			v := p.value
-			b.Children(func() {
-				switch kind {
-				case glyphLine:
-					h := max(1.5, min(9, size(v)))
-					ui.Box(c).Size(18, h).Radius(h / 2).Background(ink)
-				case glyphCorner:
-					r := float32(0)
-					if v > 0 {
-						r = min(6, 2.5+size(v)*12)
-					}
-					ui.Box(c).Size(16, 13).Radius(r).Border(2, ink)
-				case glyphText:
-					ui.Text(c, "A").FontSize(max(10, min(18, size(v)*1.6))).FontWeight(600).TextColor(ink)
+			switch kind {
+			case glyphLine:
+				h := max(1.5, min(6.5, size(v)*0.85))
+				b.Draw(func(pt *ui.Painter, r ui.Rect) {
+					w := float32(13)
+					pt.Fill(ui.Rect{X: r.X + (r.W-w)/2, Y: r.Y + (r.H-h)/2, W: w, H: h}, ink, h/2)
+				})
+			case glyphCorner:
+				rad := float32(0)
+				if v > 0 {
+					rad = min(4.5, 1.8+size(v)*9)
 				}
-			})
+				b.Draw(func(pt *ui.Painter, r ui.Rect) {
+					w, h := float32(13), float32(10)
+					pt.Stroke(ui.Rect{X: r.X + (r.W-w)/2, Y: r.Y + (r.H-h)/2, W: w, H: h}, ink, rad, 1.6)
+				})
+			case glyphText:
+				b.Children(func() {
+					ui.Text(c, "A").FontSize(max(10, min(15, size(v)*1.35))).FontWeight(600).TextColor(ink)
+				})
+			}
 			if b.Changed() {
 				a.finishEditing()
 				set(v)

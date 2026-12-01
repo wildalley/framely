@@ -235,87 +235,88 @@ func (v *settingsWindow) translateSettings(c *ui.Context) {
 			v.later(func() { v.trStored = stored })
 		})
 	}
-	ui.Text(c, "翻译").FontWeight(600)
-	ui.Text(c, "取字后可翻译识别出的文字。只在你打开「翻译」或点「重新翻译」时发送文字，从不发送图片；密钥保存在系统密钥库，不写入配置文件。").FontSize(12).TextColor(t.TextMuted).MaxLines(4)
+	sectionHeading(c, "翻译服务", "取字后可翻译识别出的文字。仅在你打开「翻译」或点「重新翻译」时发送文字，从不发送图片；密钥保存在系统密钥库。")
 	field := func(label string, children func()) {
 		ui.Column(c).Gap(4).FillWidth().Children(func() {
-			ui.Text(c, label).FontSize(12)
+			ui.Text(c, label).FontSize(12).FontWeight(500)
 			children()
 		})
 	}
-	field("翻译服务", func() {
-		choice := provider.Label()
-		if ui.Select(c.Key("translate-provider"), &choice, providerLabels).Label("选择翻译服务").Width(240).Disabled(v.saving).Changed() {
-			v.draft.TranslateProvider = string(providerOf(choice))
-			v.trID, v.trKey, v.trResult = "", "", ""
-			v.fieldErrors = nil
-		}
-	})
-	if provider == translate.None {
-		return
-	}
-	if provider == translate.Offline {
-		v.offlineModels(c)
-		v.fieldError(c, "offlineModel")
-	}
-	if provider.NeedsID() {
-		label := "App ID"
-		if provider == translate.Tencent {
-			label = "SecretId"
-		}
-		field(label, func() {
-			placeholder := "填写 " + label
-			if v.trStored[string(provider)] {
-				placeholder = "已保存，留空不修改"
+	settingCard(c, func() {
+		field("翻译服务", func() {
+			choice := provider.Label()
+			if ui.Select(c.Key("translate-provider"), &choice, providerLabels).Label("选择翻译服务").Width(240).Disabled(v.saving).Changed() {
+				v.draft.TranslateProvider = string(providerOf(choice))
+				v.trID, v.trKey, v.trResult = "", "", ""
+				v.fieldErrors = nil
 			}
-			if ui.TextInput(c.Key("translate-id"), &v.trID).Label(label).Placeholder(placeholder).FillWidth().Disabled(v.saving).Invalid(v.fieldErrors["translateID"] != "").Changed() {
-				delete(v.fieldErrors, "translateID")
-			}
-			v.fieldError(c, "translateID")
 		})
-	}
-	if provider != translate.Offline {
-		v.keyField(c, provider, field)
-	}
-	if provider == translate.OpenAI {
-		field("接口地址", func() {
-			if ui.TextInput(c.Key("translate-base"), &v.draft.TranslateBaseURL).Label("接口地址").Placeholder("https://api.openai.com/v1").FillWidth().Disabled(v.saving).Invalid(v.fieldErrors["translateBaseURL"] != "").Changed() {
-				delete(v.fieldErrors, "translateBaseURL")
-			}
-			v.fieldError(c, "translateBaseURL")
-		})
-		field("模型", func() {
-			if ui.TextInput(c.Key("translate-model"), &v.draft.TranslateModel).Label("模型").Placeholder("例如 gpt-4o-mini、deepseek-chat、qwen-plus").FillWidth().Disabled(v.saving).Invalid(v.fieldErrors["translateModel"] != "").Changed() {
-				delete(v.fieldErrors, "translateModel")
-			}
-			v.fieldError(c, "translateModel")
-		})
-	}
-	field("默认翻译方向", func() {
-		choice := targetLabels[0]
-		for i, value := range targetValues {
-			if value == v.draft.TranslateTarget {
-				choice = targetLabels[i]
-			}
+		if provider == translate.None {
+			return
 		}
-		if ui.Select(c.Key("translate-default-target"), &choice, targetLabels).Label("选择默认翻译方向").Width(160).Disabled(v.saving).Changed() {
-			for i, label := range targetLabels {
-				if label == choice {
-					v.draft.TranslateTarget = targetValues[i]
+		if provider == translate.Offline {
+			v.offlineModels(c)
+			v.fieldError(c, "offlineModel")
+		}
+		if provider.NeedsID() {
+			label := "App ID"
+			if provider == translate.Tencent {
+				label = "SecretId"
+			}
+			field(label, func() {
+				placeholder := "填写 " + label
+				if v.trStored[string(provider)] {
+					placeholder = "已保存，留空不修改"
+				}
+				if ui.TextInput(c.Key("translate-id"), &v.trID).Label(label).Placeholder(placeholder).FillWidth().Disabled(v.saving).Invalid(v.fieldErrors["translateID"] != "").Changed() {
+					delete(v.fieldErrors, "translateID")
+				}
+				v.fieldError(c, "translateID")
+			})
+		}
+		if provider != translate.Offline {
+			v.keyField(c, provider, field)
+		}
+		if provider == translate.OpenAI {
+			field("接口地址", func() {
+				if ui.TextInput(c.Key("translate-base"), &v.draft.TranslateBaseURL).Label("接口地址").Placeholder("https://api.openai.com/v1").FillWidth().Disabled(v.saving).Invalid(v.fieldErrors["translateBaseURL"] != "").Changed() {
+					delete(v.fieldErrors, "translateBaseURL")
+				}
+				v.fieldError(c, "translateBaseURL")
+			})
+			field("模型", func() {
+				if ui.TextInput(c.Key("translate-model"), &v.draft.TranslateModel).Label("模型").Placeholder("例如 gpt-4o-mini、deepseek-chat、qwen-plus").FillWidth().Disabled(v.saving).Invalid(v.fieldErrors["translateModel"] != "").Changed() {
+					delete(v.fieldErrors, "translateModel")
+				}
+				v.fieldError(c, "translateModel")
+			})
+		}
+		field("默认翻译方向", func() {
+			choice := targetLabels[0]
+			for i, value := range targetValues {
+				if value == v.draft.TranslateTarget {
+					choice = targetLabels[i]
 				}
 			}
-		}
-		ui.Text(c, "自动：中文译成英文，其他语言译成中文。").FontSize(12).TextColor(t.TextMuted)
-	})
-	ui.Row(c).Gap(8).AlignItems(ui.Center).FillWidth().Children(func() {
-		label := "测试翻译"
-		if v.trTesting {
-			label = "测试中…"
-		}
-		if ui.Button(c.Key("translate-test"), label).Disabled(v.trTesting || v.saving).Clicked() {
-			v.testTranslation()
-		}
-		ui.Text(c, v.trResult).FontSize(12).TextColor(t.TextMuted).MaxLines(3).Grow(1).MinWidth(0).Selectable()
+			if ui.Select(c.Key("translate-default-target"), &choice, targetLabels).Label("选择默认翻译方向").Width(160).Disabled(v.saving).Changed() {
+				for i, label := range targetLabels {
+					if label == choice {
+						v.draft.TranslateTarget = targetValues[i]
+					}
+				}
+			}
+			ui.Text(c, "自动：中文译成英文，其他语言译成中文。").FontSize(12).TextColor(t.TextMuted)
+		})
+		ui.Row(c).Gap(8).AlignItems(ui.Center).FillWidth().Children(func() {
+			label := "测试翻译"
+			if v.trTesting {
+				label = "测试中…"
+			}
+			if ui.Button(c.Key("translate-test"), label).Disabled(v.trTesting || v.saving).Clicked() {
+				v.testTranslation()
+			}
+			ui.Text(c, v.trResult).FontSize(12).TextColor(t.TextMuted).MaxLines(3).Grow(1).MinWidth(0).Selectable()
+		})
 	})
 }
 
@@ -408,7 +409,7 @@ func (v *settingsWindow) offlineModels(c *ui.Context) {
 		})
 	}
 	ui.Text(c, "在本机翻译，不联网。模型按需下载，下载时校验完整性；中英互译各一个方向，可只下载需要的。").FontSize(12).TextColor(t.TextMuted).MaxLines(3)
-	ui.Column(c.Key("offline-models")).FillWidth().Gap(6).Padding(10).Radius(8).Background(t.Surface).Children(func() {
+	ui.Column(c.Key("offline-models")).FillWidth().Gap(6).Padding(10).Radius(8).Background(t.Background).Border(1, t.Border).Children(func() {
 		for _, m := range translate.Models {
 			state := v.models[m.Direction]
 			ui.Row(c.Key("model-" + m.Direction)).FillWidth().Gap(10).AlignItems(ui.Center).MinHeight(32).Children(func() {

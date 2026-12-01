@@ -120,14 +120,14 @@ func TestSmallestWindowKeepsToolsCopyAndClose(t *testing.T) {
 			t.Fatalf("%q is unavailable in the smallest window: %+v", label, r)
 		}
 	}
-	// The rail is one tab stop; Up and Down move among its tools.
+	// The bottom tool strip is one tab stop; Left and Right move among its tools.
 	if err := tt.Click("选择 (V)"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Key(0, ui.KeyDown)
+	tt.Key(0, ui.KeyRight)
 	tt.Key(0, ui.KeySpace)
 	if a.tool != doc.ToolRectangle {
-		t.Fatalf("rail arrow navigation did not choose the next tool: %s", a.tool)
+		t.Fatalf("tool bar arrow navigation did not choose the next tool: %s", a.tool)
 	}
 	if err := tt.Click("关闭图片"); err != nil {
 		t.Fatal(err)

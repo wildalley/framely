@@ -153,6 +153,7 @@ func (s *application) dispatch(fn func()) {
 
 func (s *application) ready(launch Launch) {
 	cfg, repaired := config.Load()
+	brand.SetScheme(brand.NormalizeScheme(cfg.Theme))
 	s.cfg, s.readyDone = cfg, true
 	s.recordingSetup = loadRecordingSetup()
 	s.shortcutDescription = "注册中…"
@@ -911,6 +912,7 @@ func (s *application) applySettings(ctx context.Context, next config.Config, app
 // Configuration and window state are owned by the main thread.
 func (s *application) setConfig(next config.Config) {
 	s.cfg = next
+	brand.SetScheme(brand.NormalizeScheme(next.Theme))
 	for _, image := range s.images {
 		image.SetConfig(next)
 	}
@@ -919,6 +921,18 @@ func (s *application) setConfig(next config.Config) {
 		if window.win != nil {
 			window.win.Invalidate()
 		}
+	}
+	if s.video != nil {
+		s.video.invalidate()
+	}
+	if s.scroll != nil {
+		s.scroll.invalidateOverlays()
+		if s.scroll.win != nil {
+			s.scroll.win.Invalidate()
+		}
+	}
+	if s.settings != nil && s.settings.win != nil {
+		s.settings.win.Invalidate()
 	}
 }
 

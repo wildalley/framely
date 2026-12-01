@@ -142,11 +142,15 @@ func keyAppearance(key, platform string) shortcutKey {
 
 func keycap(c *ui.Context, key shortcutKey) {
 	t := c.Theme()
+	bg := t.Background
+	if t.Dark {
+		bg = t.SurfaceHover
+	}
 	ui.Text(c, key.text).Label(key.name).Tooltip(key.name).
-		FontSize(13).FontWeight(500).TextColor(t.Text).
-		MinWidth(28).MinHeight(27).Padding(4, 8).TextAlign(ui.Center).
-		Radius(5).Background(t.Background.Mix(t.Surface, .45)).
-		Border(1, t.Border).Shadow(0, 1, 1, 0, t.Text.Alpha(.12)).Shrink(0)
+		Font("monospace").FontSize(12).FontWeight(500).TextColor(t.Text).
+		MinWidth(26).MinHeight(24).Padding(3, 7).TextAlign(ui.Center).
+		Radius(5).Background(bg).
+		Border(1, t.Border).Shadow(0, 1, 0, 0, t.Text.Alpha(.14)).Shrink(0)
 }
 
 func shortcutCaps(c *ui.Context, description string) {

@@ -27,9 +27,9 @@ const (
 const (
 	minZoom = 0.1
 	maxZoom = 3
-	// The window never gets smaller than this, so the top bar and the tool
-	// rail keep their room; a smaller image sits centered on the stage.
-	minWidth    = 480
+	// The window never gets smaller than this, so the bottom tool dock keeps
+	// its tools, primary actions and overflow trigger reachable.
+	minWidth    = 560
 	minHeight   = 360
 	styleWidth  = 280
 	styleHeight = 330
@@ -54,6 +54,7 @@ type App struct {
 	title    string
 	history  doc.History
 	dimmer   render.DimmerCache
+	strokes  render.StrokeCache
 	lease    *imagelimit.Lease
 
 	tool          doc.Tool
@@ -149,8 +150,39 @@ func (a *App) loadPicture(picture Picture, target *mygo.Rectangle) {
 	}
 }
 
-func (a *App) Window() *mygo.Window        { return a.win }
-func (a *App) SetConfig(cfg config.Config) { a.cfg = cfg }
+func (a *App) canMosaic() bool {
+	return a.pixels != nil || a.mosaic != nil || a.mosaicPx != nil
+}
+
+// ensureMosaic computes the pixelated bitmap on demand when mosaic is first used.
+func (a *App) ensureMosaic() {
+	if a.mosaicPx == nil && a.pixels != nil {
+		a.mosaicPx = render.Pixelate(a.pixels)
+	}
+	if a.mosaic == nil && a.mosaicPx != nil {
+		a.mosaic = ui.NewBitmap(a.mosaicPx).Pixelated()
+	}
+}
+
+func (a *App) ensureMosaicFor(list []doc.Annotation) {
+	if a.mosaic != nil && a.mosaicPx != nil {
+		return
+	}
+	for i := range list {
+		if list[i].Type == doc.ToolMosaic {
+			a.ensureMosaic()
+			return
+		}
+	}
+}
+
+func (a *App) Window() *mygo.Window { return a.win }
+func (a *App) SetConfig(cfg config.Config) {
+	a.cfg = cfg
+	if !a.closed && a.win != nil {
+		a.win.Invalidate()
+	}
+}
 
 // release is also run for a window-manager close and application quit.
 func (a *App) release() {
@@ -169,6 +201,7 @@ func (a *App) release() {
 	a.lease = nil
 	a.history = doc.History{}
 	a.dimmer = render.DimmerCache{}
+	a.strokes = render.StrokeCache{}
 	a.drag, a.styles, a.toasts = nil, nil, nil
 	a.selected, a.editingID, a.editingText, a.slidingKey, a.title = "", "", "", "", ""
 	a.annotationText, a.styleText = ui.Handle{}, ui.Handle{}
@@ -228,8 +261,8 @@ func (a *App) fitZoom() float64 {
 		return 1
 	}
 	area := a.workArea()
-	w := math.Max(120, float64(area.Width)-railWidth-24)
-	h := math.Max(120, float64(area.Height)-topBarHeight-24)
+	w := math.Max(120, float64(area.Width)-24)
+	h := math.Max(120, float64(area.Height)-bottomBarHeight-24)
 	z := math.Min(1, math.Min(w/float64(a.image.Width), h/float64(a.image.Height)))
 	return roundZoom(clamp(z, minZoom, 1))
 }
@@ -282,10 +315,10 @@ func (a *App) wantedSize() (int, int) {
 		h := min(max(pinMinSize, int(math.Round(float64(a.image.Height)*a.zoom))), area.Height)
 		return w, h
 	}
-	w := int(math.Round(float64(a.image.Width)*a.zoom)) + railWidth
-	h := int(math.Round(float64(a.image.Height)*a.zoom)) + topBarHeight
+	w := int(math.Round(float64(a.image.Width) * a.zoom))
+	h := int(math.Round(float64(a.image.Height)*a.zoom)) + bottomBarHeight
 	if a.panel == PanelStyle {
-		h = max(h, styleHeight+topBarHeight)
+		h = max(h, styleHeight+bottomBarHeight)
 	}
 	area := a.workArea()
 	w = min(max(w, minWidth), max(minWidth, area.Width-24))

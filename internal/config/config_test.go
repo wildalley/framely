@@ -110,3 +110,25 @@ func TestInvalidTranslationURLDoesNotResetUnrelatedShortcuts(t *testing.T) {
 		t.Fatalf("unrelated settings changed: %+v repaired=%v", cfg, repaired)
 	}
 }
+
+func TestThemePersistsAndNormalizes(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("XDG configuration fixture")
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	cfg := Default()
+	if cfg.Theme != ThemeBlue {
+		t.Fatalf("default theme = %q, want %q", cfg.Theme, ThemeBlue)
+	}
+	cfg.Theme = ThemeGraphite
+	if err := cfg.Save(); err != nil {
+		t.Fatal(err)
+	}
+	loaded, repaired := Load()
+	if repaired || loaded.Theme != ThemeGraphite {
+		t.Fatalf("loaded theme = %q repaired=%v, want %q", loaded.Theme, repaired, ThemeGraphite)
+	}
+	if NormalizeTheme("unknown") != ThemeBlue {
+		t.Fatal("unknown theme did not normalize to blue")
+	}
+}

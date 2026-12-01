@@ -186,7 +186,7 @@ func PickScreen(ctx context.Context, full *image.RGBA, displays []mygo.Display, 
 			pixels, err := capture.CropPixels(full, region)
 			var data []byte
 			if err == nil {
-				data, err = render.EncodeContext(ctx, pixels, render.PNG, 1)
+				data, err = render.EncodeFastPNGContext(ctx, pixels)
 			}
 			mygo.RunOnMain(func() {
 				if s.done {
@@ -460,7 +460,7 @@ func (s *pick) shown(v *pickView) (doc.Rect, bool) {
 	return s.sel, s.adjusting
 }
 
-const pickHandle = 6 // half the side of a resize handle, in DIPs
+const pickHandle = 4.5 // half the side of a resize handle, in DIPs
 
 // pickHandles are the corners then the edges' middles: top-left, top-right,
 // bottom-right, bottom-left, top, right, bottom, left.
@@ -474,7 +474,7 @@ func pickHandles(r doc.Rect) [8]doc.Point {
 
 func pickHandleAt(r doc.Rect, p doc.Point) int {
 	for i, h := range pickHandles(r) {
-		if math.Abs(p.X-h.X) <= pickHandle+3 && math.Abs(p.Y-h.Y) <= pickHandle+3 {
+		if math.Abs(p.X-h.X) <= pickHandle+4.5 && math.Abs(p.Y-h.Y) <= pickHandle+4.5 {
 			return i
 		}
 	}
@@ -787,9 +787,9 @@ func (s *pick) colorAt(v *pickView, p doc.Point, w, h float64) (string, bool) {
 }
 
 var (
-	pickDim    = ui.RGBA(0, 0, 0, 0.38)
+	pickDim    = ui.RGBA(0, 0, 0, 0.42)
 	pickWhite  = ui.RGBA(255, 255, 255, 1)
-	pickHintBg = ui.RGBA(20, 24, 25, 0.82)
+	pickHintBg = ui.RGBA(20, 21, 24, 0.88)
 )
 
 func (s *pick) view(c *ui.Context, v *pickView) {
@@ -830,13 +830,14 @@ func (s *pick) canvas(c *ui.Context, v *pickView, sel doc.Rect, shown bool, w, h
 			}
 			text := s.opts.Hint
 			if text == "" {
-				text = "拖动选择区域 · Enter 整屏 · R 上次区域 · C 复制颜色 · Esc 取消"
+				text = "拖动框选 · Enter 复制 · R 上次区域 · C 取色 · Esc 取消"
 			}
-			hint := ui.Span{Text: text, Size: 13, Color: pickWhite}
+			hint := ui.Span{Text: text, Size: 12, Color: pickWhite}
 			tw, th := p.MeasureText(0, hint)
-			pill := ui.Rect{X: r.X + (r.W-tw)/2 - 14, Y: r.Y + 48, W: tw + 28, H: th + 14}
-			p.Fill(pill, pickHintBg, 6)
-			p.RichText(pill.X+14, pill.Y+7, 0, hint)
+			pill := ui.Rect{X: r.X + (r.W-tw)/2 - 14, Y: r.Y + 44, W: tw + 28, H: th + 12}
+			p.Fill(pill, pickHintBg, 14)
+			p.Stroke(pill, ui.RGBA(255, 255, 255, .12), 14, 1)
+			p.RichText(pill.X+14, pill.Y+6, 0, hint)
 		} else {
 			x, y := r.X+float32(sel.X), r.Y+float32(sel.Y)
 			sw, sh := float32(sel.W), float32(sel.H)
@@ -844,12 +845,13 @@ func (s *pick) canvas(c *ui.Context, v *pickView, sel doc.Rect, shown bool, w, h
 			p.Fill(ui.Rect{X: r.X, Y: y + sh, W: r.W, H: r.Y + r.H - y - sh}, pickDim, 0)
 			p.Fill(ui.Rect{X: r.X, Y: y, W: x - r.X, H: sh}, pickDim, 0)
 			p.Fill(ui.Rect{X: x + sw, Y: y, W: r.X + r.W - x - sw, H: sh}, pickDim, 0)
-			p.Stroke(ui.Rect{X: x, Y: y, W: sw, H: sh}, brand.Signal, 0, 1.5)
+			selColor := brand.Selection(false)
+			p.Stroke(ui.Rect{X: x, Y: y, W: sw, H: sh}, selColor, 0, 1.5)
 			if adjusting {
 				for _, hp := range pickHandles(sel) {
 					hr := ui.Rect{X: r.X + float32(hp.X) - pickHandle, Y: r.Y + float32(hp.Y) - pickHandle, W: 2 * pickHandle, H: 2 * pickHandle}
 					p.Fill(hr, pickWhite, 2)
-					p.Stroke(hr, brand.Signal, 2, 1.5)
+					p.Stroke(hr, selColor, 2, 1.5)
 				}
 			}
 			if px, err := regionToCrop(sel, float64(r.W), float64(r.H), crop); err == nil {
@@ -857,14 +859,14 @@ func (s *pick) canvas(c *ui.Context, v *pickView, sel doc.Rect, shown bool, w, h
 				if px.Dx() < s.opts.Minimum.X || px.Dy() < s.opts.Minimum.Y {
 					text += fmt.Sprintf(" · 至少 %d × %d", s.opts.Minimum.X, s.opts.Minimum.Y)
 				}
-				label := ui.Span{Text: text, Size: 12, Color: pickWhite}
+				label := ui.Span{Text: text, Size: 11, Font: "monospace", Color: pickWhite}
 				lw, lh := p.MeasureText(0, label)
-				at := ui.Rect{X: x, Y: y - lh - 10, W: lw + 12, H: lh + 4}
+				at := ui.Rect{X: x, Y: y - lh - 10, W: lw + 12, H: lh + 6}
 				if y-r.Y < 28 {
 					at.X, at.Y = x+6, y+6
 				}
-				p.Fill(at, pickHintBg, 4)
-				p.RichText(at.X+6, at.Y+2, 0, label)
+				p.Fill(at, pickHintBg, 5)
+				p.RichText(at.X+6, at.Y+3, 0, label)
 			}
 		}
 		if magnify && hex != "" {
@@ -895,6 +897,7 @@ func drawMagnifier(p *ui.Painter, r ui.Rect, bm *ui.Bitmap, origin, pixel image.
 		panel.Y = r.Y + float32(pointer.Y) - 20 - panel.H
 	}
 	p.Fill(panel, pickHintBg, 10)
+	p.Stroke(panel, ui.RGBA(255, 255, 255, .14), 10, 1)
 	view := ui.Rect{X: panel.X + 6, Y: panel.Y + 6, W: loupeSize, H: loupeSize}
 	half := loupeCells / 2
 	src := ui.Rect{X: float32(pixel.X - origin.X - half), Y: float32(pixel.Y - origin.Y - half), W: loupeCells, H: loupeCells}
@@ -916,7 +919,7 @@ func drawMagnifier(p *ui.Painter, r ui.Rect, bm *ui.Bitmap, origin, pixel image.
 // actionBar sits under the region, or above or inside it where the screen
 // ends, and confirms the region with what to do.
 func (s *pick) actionBar(c *ui.Context, v *pickView, sel doc.Rect, w, h float32) {
-	const barHeight = 44
+	const barHeight = 40
 	t := c.Theme()
 	tools := []toolItem{toolItems[1], toolItems[3], toolItems[4], toolItems[7], toolItems[8]}
 	actions := []struct {
@@ -926,25 +929,25 @@ func (s *pick) actionBar(c *ui.Context, v *pickView, sel doc.Rect, w, h float32)
 	}{{"pick-scroll", "长截图", PickScroll, s.opts.Scroll}, {"pick-record", "录屏", PickRecord, s.opts.Record},
 		{"pick-text", "取字", PickText, s.opts.Text}, {"pick-translate", "翻译", PickTranslate, s.opts.Translate}}
 	textWidth := func(label string, padding float32) float32 {
-		width, _ := c.MeasureText(0, ui.Span{Text: label, Size: 13, Weight: 500})
+		width, _ := c.MeasureText(0, ui.Span{Text: label, Size: 12, Weight: 500})
 		return float32(math.Ceil(float64(width))) + padding
 	}
-	copyWidth := textWidth("复制", 30)
+	copyWidth := textWidth("复制", 26)
 	// Give every child its measured width; clamping only the container leaves
 	// non-shrinking buttons beyond the display's edge.
-	barWidth := float32(10+9*32+2*9+11*2) + copyWidth
+	barWidth := float32(10+9*32+2*7+11*2) + copyWidth
 	for _, action := range actions {
 		if action.enabled {
-			barWidth += textWidth(action.label, 18) + 2
+			barWidth += textWidth(action.label, 16) + 2
 		}
 	}
 	compact := barWidth > w-16
 	if compact {
-		barWidth = 10 + 2*32 + copyWidth + textWidth("更多", 18) + 3*2
+		barWidth = 10 + 2*32 + copyWidth + textWidth("更多", 16) + 3*2
 	}
 	bar := ui.Row(c.Key("pick-actions")).Role(ui.RoleToolbar).FocusGroup(ui.Horizontal).Label("选区操作").
-		Absolute().Size(barWidth, barHeight).Padding(4).Gap(2).AlignItems(ui.Center).Radius(12).
-		Background(t.Background).Border(1, t.Border).Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, .3))
+		Absolute().Size(barWidth, barHeight).Padding(4).Gap(2).AlignItems(ui.Center).Radius(10).
+		Background(t.Background).Border(1, t.Border).Shadow(0, 10, 28, 0, ui.RGBA(0, 0, 0, .28))
 	top := float32(sel.Y+sel.H) + 8
 	if top+barHeight > h-8 {
 		top = float32(sel.Y) - 8 - barHeight
@@ -964,7 +967,7 @@ func (s *pick) actionBar(c *ui.Context, v *pickView, sel doc.Rect, w, h float32)
 			}
 			toolbarDivider(c, "pick-div-tools")
 			text := func(key, label string, action PickAction) bool {
-				b := ui.Button(c.Key(key), label).Size(textWidth(label, 18), 34).Padding(0, 9).Radius(8).FontSize(13).Shrink(0).
+				b := ui.Button(c.Key(key), label).Size(textWidth(label, 16), 32).Padding(0, 8).Radius(7).FontSize(12).Shrink(0).
 					Border(0, ui.Transparent).Label(label)
 				bg := ui.Transparent
 				if b.Pressed() {
@@ -993,7 +996,7 @@ func (s *pick) actionBar(c *ui.Context, v *pickView, sel doc.Rect, w, h float32)
 				return
 			}
 		} else {
-			ui.Button(c.Key("pick-more"), "更多").Size(textWidth("更多", 18), 34).Padding(0, 9).Radius(8).FontSize(13).Border(0, ui.Transparent).Label("更多选区操作").Menu(func(m *ui.Menu) {
+			ui.Button(c.Key("pick-more"), "更多").Size(textWidth("更多", 16), 32).Padding(0, 8).Radius(7).FontSize(12).Border(0, ui.Transparent).Label("更多选区操作").Menu(func(m *ui.Menu) {
 				for _, it := range tools {
 					if m.Item(it.label).Chosen() {
 						choose(Pick{Action: PickEdit, Tool: it.tool})
@@ -1022,7 +1025,7 @@ func (s *pick) actionBar(c *ui.Context, v *pickView, sel doc.Rect, w, h float32)
 			s.cancel()
 			return
 		}
-		if ui.PrimaryButton(c.Key("pick-copy"), "复制").Disabled(s.copying).Size(copyWidth, 34).FontSize(13).Padding(0, 14).Radius(8).Shrink(0).
+		if ui.PrimaryButton(c.Key("pick-copy"), "复制").Disabled(s.copying).Size(copyWidth, 32).FontSize(12).Padding(0, 12).Radius(7).Shrink(0).
 			Tooltip("复制到剪贴板 (Enter)").Clicked() {
 			choose(Pick{Action: PickCopy})
 		}

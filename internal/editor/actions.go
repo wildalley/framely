@@ -21,7 +21,9 @@ func withExtension(path, ext string) string {
 // Workers take an independent annotation snapshot on the main thread. The
 // pixels are immutable for the whole lifetime of this particular image.
 func (a *App) snapshot() func() ([]byte, error) {
-	px, mosaic, list := a.pixels, a.mosaicPx, annotationSnapshot(a.history.Present())
+	list := annotationSnapshot(a.history.Present())
+	a.ensureMosaicFor(list)
+	px, mosaic := a.pixels, a.mosaicPx
 	ratio := a.history.ImageCornerRatio()
 	ctx := a.ctx
 	lease := a.lease.Retain()
@@ -34,7 +36,7 @@ func (a *App) snapshot() func() ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		return render.EncodeContext(ctx, img, render.PNG, 1)
+		return render.EncodeFastPNGContext(ctx, img)
 	}
 }
 
@@ -61,7 +63,9 @@ func (a *App) Export() {
 				}
 				return
 			}
-			px, mosaic, list := a.pixels, a.mosaicPx, annotationSnapshot(a.history.Present())
+			list := annotationSnapshot(a.history.Present())
+			a.ensureMosaicFor(list)
+			px, mosaic := a.pixels, a.mosaicPx
 			ratio := a.history.ImageCornerRatio()
 			lease := a.lease.Retain()
 			go func() {

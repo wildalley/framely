@@ -26,7 +26,7 @@ func TestFileLaunchLoadsOnlyImages(t *testing.T) {
 	}
 	l, err := ReadPicture(path)
 	defer l.Close()
-	if err != nil || l.title != "图片" || l.image.Width != 16 || l.pixels == nil || l.mosaic == nil || l.image.Data != nil {
+	if err != nil || l.title != "图片" || l.image.Width != 16 || l.pixels == nil || l.mosaic != nil || l.image.Data != nil {
 		t.Fatalf("loaded=%+v, err=%v", l, err)
 	}
 	an := doc.New(doc.ToolText, doc.Point{}, doc.DefaultStyle(doc.ToolText))
@@ -86,5 +86,30 @@ func TestExportSnapshotKeepsTheCapturedPenGeometry(t *testing.T) {
 	color := color.RGBAModel.Convert(img.At(30, 20)).(color.RGBA)
 	if color.G > 150 || color.B > 150 {
 		t.Fatalf("the export used subsequently mutated pen points: %v", color)
+	}
+}
+
+func TestMosaicIsComputedLazilyOnDemand(t *testing.T) {
+	pixels := image.NewRGBA(image.Rect(0, 0, 120, 80))
+	pic, err := PictureFromPixels(pixels, "lazy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pic.Close()
+	if pic.mosaic != nil {
+		t.Fatal("PictureFromPixels computed mosaic eagerly before mosaic tool was used")
+	}
+	a := New(config.Default())
+	defer a.release()
+	a.loadPicture(pic, nil)
+	if a.mosaicPx != nil || a.mosaic != nil {
+		t.Fatal("loadPicture computed mosaic eagerly")
+	}
+	if !a.canMosaic() {
+		t.Fatal("mosaic should be reported as available when pixels exist")
+	}
+	a.setTool(doc.ToolMosaic)
+	if a.mosaicPx == nil || a.mosaic == nil {
+		t.Fatal("switching to ToolMosaic did not lazily generate mosaic bitmap")
 	}
 }

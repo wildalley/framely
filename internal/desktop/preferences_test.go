@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/wildalley/framely/internal/brand"
 	"github.com/wildalley/framely/internal/capture"
 	"github.com/wildalley/framely/internal/config"
 )
@@ -124,4 +125,31 @@ func TestRecordingSettingsTabEditsSaveLocation(t *testing.T) {
 		t.Fatalf("draft: %+v", v.draft)
 	}
 	saveShortcutPreview(t, tt, "settings-recording")
+}
+
+func TestSettingsSwitchesBetweenBlueAndGraphiteThemes(t *testing.T) {
+	defer brand.SetScheme(brand.SchemeBlue)
+	brand.SetScheme(brand.SchemeBlue)
+
+	v := &settingsWindow{app: &application{ctx: context.Background()}, ctx: context.Background(), draft: config.Default()}
+	tt := ui.NewTester(v.view, 740, 600)
+	if err := tt.Click("常规"); err != nil {
+		t.Fatal(err)
+	}
+	saveShortcutPreview(t, tt, "settings-general-blue-light")
+	if err := tt.Click("极致石墨灰"); err != nil {
+		t.Fatal(err)
+	}
+	if v.draft.Theme != config.ThemeGraphite || brand.CurrentScheme() != brand.SchemeGraphite {
+		t.Fatalf("expected graphite theme, got draft=%q active=%q", v.draft.Theme, brand.CurrentScheme())
+	}
+	tt.SetDark(true)
+	saveShortcutPreview(t, tt, "settings-general-graphite-dark")
+	tt.SetDark(false)
+	if err := tt.Click("原生系统蓝"); err != nil {
+		t.Fatal(err)
+	}
+	if v.draft.Theme != config.ThemeBlue || brand.CurrentScheme() != brand.SchemeBlue {
+		t.Fatalf("expected blue theme, got draft=%q active=%q", v.draft.Theme, brand.CurrentScheme())
+	}
 }

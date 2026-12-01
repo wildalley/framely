@@ -62,14 +62,21 @@ func (s *application) showSettings(notice string) {
 	ctx, cancel := context.WithCancel(s.ctx)
 	v := &settingsWindow{app: s, ctx: ctx, cancel: cancel, draft: s.cfg, autostart: mygo.App.OpenAtLogin(),
 		access: capture.AccessUnsupported, notice: notice}
+	v.draft.Theme = config.NormalizeTheme(v.draft.Theme)
 	v.win = mygo.NewWindow(mygo.WindowOptions{
-		Title: brand.Title("设置"), Width: 660, Height: 640, MinWidth: 420, MinHeight: 380,
+		Title: brand.Title("设置"), Width: 740, Height: 600, MinWidth: 420, MinHeight: 380,
 		UseContentSize: true, DisableMaximize: true, DisableFullScreen: true, Content: ui.View(v.view),
 	})
 	s.settings = v
 	v.win.OnClosed(func() {
 		v.cancel()
 		v.recording = false
+		brand.SetScheme(brand.NormalizeScheme(s.cfg.Theme))
+		for _, img := range s.images {
+			if w := img.Window(); w != nil {
+				w.Invalidate()
+			}
+		}
 		if s.settings == v {
 			s.settings = nil
 		}
@@ -99,6 +106,103 @@ func (v *settingsWindow) later(fn func()) {
 	})
 }
 
+var settingsNavItems = []string{"快捷键", "常规", "录屏", "权限与长截图", "翻译"}
+
+func (v *settingsWindow) setThemePreview(theme string) {
+	theme = config.NormalizeTheme(theme)
+	v.draft.Theme = theme
+	brand.SetScheme(brand.NormalizeScheme(theme))
+	if v.app != nil {
+		for _, img := range v.app.images {
+			if w := img.Window(); w != nil {
+				w.Invalidate()
+			}
+		}
+		for _, w := range v.app.ocrWindows {
+			if w.win != nil {
+				w.win.Invalidate()
+			}
+		}
+	}
+}
+
+func (v *settingsWindow) themeCard(c *ui.Context, key, id, title, desc string, swatches [3]ui.Color) {
+	t := c.Theme()
+	active := config.NormalizeTheme(v.draft.Theme) == id
+	card := ui.Toggle(c.Key(key), &active, "").Grow(1).Basis(0).MinWidth(130).
+		Padding(10, 12).Radius(10).Label(title).Tooltip(desc)
+	if active {
+		card.Background(brand.Soft(c)).Border(1.5, t.Accent)
+	} else if card.Hovered() {
+		card.Background(t.SurfaceHover).Border(1, t.Border)
+	} else {
+		card.Background(t.Background).Border(1, t.Border)
+	}
+	card.Children(func() {
+		ui.Column(c).FillWidth().Gap(6).Children(func() {
+			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
+				titleEl := ui.Text(c, title).FontSize(13).FontWeight(600)
+				if active {
+					titleEl.TextColor(brand.Ink(c))
+				}
+				ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
+					for _, sw := range swatches {
+						ui.Box(c).Size(12, 12).Radius(6).Background(sw).Border(1, t.Text.Alpha(.18))
+					}
+				})
+			})
+			ui.Text(c, desc).FontSize(11).TextColor(t.TextMuted).MaxLines(2)
+		})
+	})
+	if card.Changed() {
+		v.setThemePreview(id)
+	}
+}
+
+func (v *settingsWindow) sidebar(c *ui.Context) {
+	t := c.Theme()
+	ui.Column(c.Key("settings-sidebar")).Width(172).FillHeight().Shrink(0).
+		Padding(14, 10).Gap(12).Background(t.Surface).
+		BorderWidth(0, 1, 0, 0).BorderColor(t.Border).Children(func() {
+		ui.Row(c).Padding(4, 6).Gap(8).AlignItems(ui.Center).Children(func() {
+			brandMark(c, 26)
+			ui.Column(c).Gap(1).MinWidth(0).Children(func() {
+				ui.Text(c, brand.Name).FontSize(14).FontWeight(650).MaxLines(1)
+				ui.Text(c, brand.ChineseName+" "+Version).FontSize(11).TextColor(t.TextMuted).MaxLines(1)
+			})
+		})
+		ui.Column(c.Key("settings-nav")).Role(ui.RoleTabList).Gap(3).FillWidth().Grow(1).Children(func() {
+			for i, label := range settingsNavItems {
+				selected := v.tab == i
+				btn := ui.Toggle(c.Key("nav-"+label), &selected, "").FillWidth().Height(34).
+					Padding(0, 10).Radius(8).Label(label).Border(0, ui.Transparent).Justify(ui.Start)
+				switch {
+				case selected:
+					btn.Background(brand.Soft(c)).TextColor(brand.Ink(c)).Border(1, brand.Ink(c).Alpha(.16))
+				case btn.Pressed():
+					btn.Background(t.SurfacePressed)
+				case btn.Hovered():
+					btn.Background(t.SurfaceHover)
+				default:
+					btn.Background(ui.Transparent)
+				}
+				btn.Children(func() {
+					weight := 500
+					if selected {
+						weight = 600
+					}
+					ui.Text(c, label).FontSize(13).FontWeight(weight).MaxLines(1)
+				})
+				if btn.Changed() && v.tab != i {
+					v.stopRecording()
+					v.tab = i
+				}
+			}
+		})
+		ui.Text(c, "MyGo 原生桌面引擎").FontSize(11).TextColor(t.TextMuted).Padding(0, 6)
+	})
+}
+
 func (v *settingsWindow) view(c *ui.Context) {
 	panelTheme(c)
 	if v.validationAttempted {
@@ -109,223 +213,290 @@ func (v *settingsWindow) view(c *ui.Context) {
 		return
 	}
 	s := v.app
-	ui.Column(c).Fill().Padding(20).Gap(16).Children(func() {
-		panelHeader(c, "设置", brand.Name+" "+brand.ChineseName+" "+Version, nil)
-		previousTab := v.tab
-		ui.Tabs(c, &v.tab, "快捷键", "常规", "录屏", "权限与长截图", "翻译")
-		if previousTab != v.tab {
-			v.stopRecording()
-		}
-		ui.Scroll(c.Key("settings-content")).Grow(1).MinHeight(0).Gap(16).Children(func() {
-			if v.tab == 0 {
-				ui.Column(c).Gap(8).Children(func() {
-					if s.shortcutError != "" {
-						ui.Text(c, "快捷键不可用："+s.shortcutError).FontSize(12).TextColor(c.Theme().Danger)
-						if runtime.GOOS == "linux" {
-							ui.Row(c).Children(func() {
-								if niribind.Current() {
-									if ui.Button(c.Key("niri-shortcut"), "配置 niri 快捷键").Disabled(v.saving || s.shortcutPending || v.recording).Clicked() {
-										v.setupNiri()
-									}
-								} else if ui.Button(c.Key("authorize-shortcut"), "授权快捷键").Disabled(v.saving || s.shortcutPending || v.recording).Clicked() {
-									v.save()
+	t := c.Theme()
+	width, _ := c.Size()
+	useSidebar := width >= 540
+
+	contentPane := func() {
+		ui.Column(c.Key("settings-main")).Grow(1).FillHeight().MinWidth(0).Background(t.Background).Children(func() {
+			if !useSidebar {
+				ui.Column(c).FillWidth().Padding(12, 14, 8).Gap(10).BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
+					panelHeader(c, "设置", brand.Name+" "+brand.ChineseName+" "+Version, nil)
+					previousTab := v.tab
+					ui.Tabs(c, &v.tab, settingsNavItems...)
+					if previousTab != v.tab {
+						v.stopRecording()
+					}
+				})
+			}
+
+			pad := float32(20)
+			if !useSidebar {
+				pad = 14
+			}
+			ui.Scroll(c.Key("settings-content")).Grow(1).MinHeight(0).FillWidth().Padding(pad).Gap(14).Children(func() {
+				if v.tab == 0 {
+					sectionHeading(c, "快捷键", "配置全局触发键，并查看图片窗口常用操作。")
+					ui.Column(c).Gap(10).Children(func() {
+						if s.shortcutError != "" {
+							settingCard(c, func() {
+								ui.Text(c, "快捷键不可用："+s.shortcutError).FontSize(12).TextColor(t.Danger)
+								if runtime.GOOS == "linux" {
+									ui.Row(c).Children(func() {
+										if niribind.Current() {
+											if ui.Button(c.Key("niri-shortcut"), "配置 niri 快捷键").Disabled(v.saving || s.shortcutPending || v.recording).Clicked() {
+												v.setupNiri()
+											}
+										} else if ui.Button(c.Key("authorize-shortcut"), "授权快捷键").Disabled(v.saving || s.shortcutPending || v.recording).Clicked() {
+											v.save()
+										}
+									})
 								}
 							})
 						}
-					}
-					if s.shortcutPending {
-						ui.Text(c, "正在请求系统快捷键授权，请在系统弹窗中确认。").FontSize(12).TextColor(c.Theme().TextMuted)
-					}
-					if s.shortcutSystemManaged {
-						ui.Text(c, "全局快捷键").FontWeight(600)
-						globalKeyRow(c, s.shortcutDescription, "截图")
-						if capture.ScrollingSupported() {
-							key := s.scrollShortcutDescription
-							if key == "" {
-								key = "未绑定"
-							}
-							globalKeyRow(c, key, "长截图")
+						if s.shortcutPending {
+							ui.Text(c, "正在请求系统快捷键授权，请在系统弹窗中确认。").FontSize(12).TextColor(t.TextMuted)
 						}
-						globalKeyRow(c, s.recordShortcutDescription, "录屏")
-						ui.Text(c, "再次按下可结束长截图或录屏；系统改键后自动更新。").FontSize(12).TextColor(c.Theme().TextMuted)
-						ui.Row(c).Children(func() {
-							if ui.Button(c, "配置系统快捷键").Disabled(v.saving || s.shortcutPending).Clicked() {
-								v.configureShortcuts()
+						if s.shortcutSystemManaged {
+							settingCard(c, func() {
+								ui.Text(c, "全局快捷键").FontWeight(600)
+								globalKeyRow(c, s.shortcutDescription, "截图")
+								if capture.ScrollingSupported() {
+									key := s.scrollShortcutDescription
+									if key == "" {
+										key = "未绑定"
+									}
+									globalKeyRow(c, key, "长截图")
+								}
+								globalKeyRow(c, s.recordShortcutDescription, "录屏")
+								ui.Text(c, "再次按下可结束长截图或录屏；系统改键后自动更新。").FontSize(12).TextColor(t.TextMuted)
+								ui.Row(c).Children(func() {
+									if ui.Button(c, "配置系统快捷键").Disabled(v.saving || s.shortcutPending).Clicked() {
+										v.configureShortcuts()
+									}
+								})
+							})
+						} else {
+							settingCard(c, func() {
+								ui.Text(c, "截图快捷键").FontWeight(600)
+								ui.Column(c.Key("capture-shortcut")).Gap(6).Children(func() { v.shortcutEntry(c, false, false); v.fieldError(c, "captureShortcut") })
+								current := s.shortcutDescription
+								if current == "" {
+									current = "未绑定"
+								}
+								ui.Text(c, "当前按键："+current).FontSize(12).TextColor(t.TextMuted)
+							})
+							if capture.ScrollingSupported() {
+								settingCard(c, func() {
+									ui.Text(c, "长截图快捷键").FontWeight(600)
+									ui.Column(c.Key("scroll-shortcut")).Gap(6).Children(func() { v.shortcutEntry(c, true, false); v.fieldError(c, "scrollShortcut") })
+									ui.Text(c, "留空不绑定。按下开始长截图，再次按下完成。").FontSize(12).TextColor(t.TextMuted)
+								})
+							}
+							settingCard(c, func() {
+								ui.Text(c, "录屏快捷键").FontWeight(600)
+								ui.Column(c.Key("record-shortcut")).Gap(6).Children(func() { v.shortcutEntry(c, false, true); v.fieldError(c, "recordShortcut") })
+								ui.Text(c, "留空不绑定。开始录屏并沿用上次区域，再次按下结束。").FontSize(12).TextColor(t.TextMuted)
+							})
+						}
+					})
+					settingCard(c, func() {
+						ui.Text(c, "图片窗口快捷键").FontWeight(600)
+						ui.Text(c, "以下按键仅在图片窗口中生效；输入文字时保留文本编辑操作。").FontSize(12).TextColor(t.TextMuted)
+						for _, row := range editor.ShortcutRows() {
+							keyRow(c, row[0], row[1])
+						}
+					})
+					settingCard(c, func() {
+						ui.Text(c, "选区操作").FontWeight(600)
+						keyRow(c, "拖动 / 空格", "框选 / 移动选区")
+						keyRow(c, "Enter / Esc", "确认 / 取消")
+					})
+				} else if v.tab == 1 {
+					if useSidebar {
+						sectionHeading(c, "常规与外观", "切换界面配色风格，控制启动与窗口关闭行为。")
+					}
+					settingCard(c, func() {
+						ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+							if ui.Switch(c.Key("autostart"), &v.autostart).Label("开机自启").Changed() {
+								s.setAutostart(v.autostart)
+							}
+							ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+								ui.Text(c, "开机自启").FontWeight(500)
+								ui.Text(c, "登录后在托盘待命，改动立即生效。").FontSize(11).TextColor(t.TextMuted)
+							})
+						})
+						ui.Box(c).FillWidth().Height(1).Background(t.Border)
+						ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+							ui.Switch(c.Key("close-after-copy"), &v.draft.HideAfterCopy).Label("复制后关闭图片").Disabled(v.saving)
+							ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+								ui.Text(c, "复制后关闭图片").FontWeight(500)
+								ui.Text(c, "置顶图片继续保留。关闭会清空该图片及其标注。").FontSize(11).TextColor(t.TextMuted)
+							})
+						})
+					})
+					settingCard(c, func() {
+						ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, "界面配色").FontWeight(600)
+							ui.Text(c, "点选即时预览").FontSize(11).TextColor(t.TextMuted)
+						})
+						blueSwatches := [3]ui.Color{ui.Hex("#FFFFFF"), ui.Hex("#F4F4F6"), ui.Hex("#2563EB")}
+						graphiteSwatches := [3]ui.Color{ui.Hex("#FFFFFF"), ui.Hex("#F5F5F5"), ui.Hex("#18181B")}
+						if t.Dark {
+							blueSwatches = [3]ui.Color{ui.Hex("#16171A"), ui.Hex("#1F2025"), ui.Hex("#3B82F6")}
+							graphiteSwatches = [3]ui.Color{ui.Hex("#141416"), ui.Hex("#1D1D20"), ui.Hex("#F4F4F5")}
+						}
+						ui.Row(c.Key("theme-picker")).FillWidth().Wrap().Gap(8).Children(func() {
+							v.themeCard(c, "theme-blue", config.ThemeBlue, "原生系统蓝", "中性灰白底 + 克制系统蓝", blueSwatches)
+							v.themeCard(c, "theme-graphite", config.ThemeGraphite, "极致石墨灰", "无彩色黑白高对比工具风", graphiteSwatches)
+						})
+					})
+					ui.Text(c, brand.Name+" "+brand.ChineseName+" "+Version+" · MyGo").FontSize(12).TextColor(t.TextMuted)
+				} else if v.tab == 2 {
+					sectionHeading(c, "录屏与 GIF", "区域录制为 MP4（30/60 fps），结束后可直接截取片段导出 GIF。")
+					settingCard(c, func() {
+						ui.Text(c, "保存位置").FontWeight(600)
+						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+							dir := v.draft.RecordDir
+							if dir == "" {
+								dir = s.recordDirFor("") + "（默认）"
+							}
+							ui.Text(c, dir).FontSize(12).MaxLines(2).Grow(1).MinWidth(0).Tooltip(dir).Selectable()
+							if ui.Button(c.Key("record-dir"), "更改…").Disabled(v.saving).Clicked() {
+								v.chooseRecordDir()
+							}
+							if v.draft.RecordDir != "" && ui.Button(c.Key("record-dir-default"), "恢复默认").Disabled(v.saving).Clicked() {
+								v.draft.RecordDir = ""
 							}
 						})
-					} else {
-						ui.Text(c, "截图快捷键").FontWeight(600)
-						ui.Column(c.Key("capture-shortcut")).Gap(8).Children(func() { v.shortcutEntry(c, false, false); v.fieldError(c, "captureShortcut") })
-						current := s.shortcutDescription
-						if current == "" {
-							current = "未绑定"
-						}
-						ui.Text(c, "当前按键："+current).FontSize(12).TextColor(c.Theme().TextMuted)
-						if capture.ScrollingSupported() {
-							ui.Text(c, "长截图快捷键").FontWeight(600)
-							ui.Column(c.Key("scroll-shortcut")).Gap(8).Children(func() { v.shortcutEntry(c, true, false); v.fieldError(c, "scrollShortcut") })
-							ui.Text(c, "留空不绑定。按下开始长截图，再次按下完成。").FontSize(12).TextColor(c.Theme().TextMuted)
-						}
-						ui.Text(c, "录屏快捷键").FontWeight(600)
-						ui.Column(c.Key("record-shortcut")).Gap(8).Children(func() { v.shortcutEntry(c, false, true); v.fieldError(c, "recordShortcut") })
-						ui.Text(c, "留空不绑定。开始录屏并沿用上次区域，再次按下结束。").FontSize(12).TextColor(c.Theme().TextMuted)
-					}
-
-				})
-				ui.Text(c, "图片窗口快捷键").FontWeight(600)
-				ui.Text(c, "以下按键仅在图片窗口中生效；输入文字时保留文本编辑操作。").FontSize(12).TextColor(c.Theme().TextMuted)
-				for _, row := range editor.ShortcutRows() {
-					keyRow(c, row[0], row[1])
-				}
-				ui.Text(c, "选区操作").FontWeight(600)
-				keyRow(c, "拖动 / 空格", "框选 / 移动选区")
-				keyRow(c, "Enter / Esc", "确认 / 取消")
-			} else if v.tab == 1 {
-				ui.Text(c, "启动与图片").FontWeight(600)
-				ui.Column(c).Padding(12, 14).Gap(6).Radius(8).Background(c.Theme().Surface).Border(1, c.Theme().Border).Children(func() {
-					ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-						if ui.Switch(c.Key("autostart"), &v.autostart).Label("开机自启").Changed() {
-							s.setAutostart(v.autostart)
-						}
-						ui.Text(c, "开机自启").FontWeight(500)
+						v.fieldError(c, "recordDir")
+						ui.Checkbox(c.Key("ask-record-path"), &v.draft.AskRecordPath, "每次录屏和导出 GIF 时询问保存位置").Disabled(v.saving)
 					})
-					ui.Text(c, "登录后在托盘待命，改动立即生效。").FontSize(12).TextColor(c.Theme().TextMuted)
-				})
-				ui.Column(c).Padding(12, 14).Gap(6).Radius(8).Background(c.Theme().Surface).Border(1, c.Theme().Border).Children(func() {
-					ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-						ui.Switch(c.Key("close-after-copy"), &v.draft.HideAfterCopy).Label("复制后关闭图片").Disabled(v.saving)
-						ui.Text(c, "复制后关闭图片").FontWeight(500)
-					})
-					ui.Text(c, "置顶图片继续保留。关闭会清空该图片及其标注。").FontSize(12).TextColor(c.Theme().TextMuted)
-				})
-				ui.Text(c, brand.Name+" "+brand.ChineseName+" "+Version+" · MyGo").FontSize(12).TextColor(c.Theme().TextMuted)
-			} else if v.tab == 2 {
-				ui.Text(c, "录屏").FontWeight(600)
-				ui.Text(c, "区域录制为无声 MP4，支持 30/60 fps；录完可在录屏窗口或托盘「视频转 GIF…」导出。").FontSize(12).TextColor(c.Theme().TextMuted)
-				ui.Column(c).Padding(8, 10).Gap(6).Radius(8).Background(c.Theme().Surface).Border(1, c.Theme().Border).Children(func() {
-					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						dir := v.draft.RecordDir
-						if dir == "" {
-							dir = s.recordDirFor("") + "（默认）"
+					ui.Row(c).Gap(8).Children(func() {
+						if ui.Button(c, "打开录屏").Disabled(s.captureBusy).Clicked() {
+							s.showVideo()
 						}
-						ui.Text(c, dir).FontSize(12).MaxLines(2).Grow(1).MinWidth(0).Tooltip(dir).Selectable()
-						if ui.Button(c.Key("record-dir"), "更改…").Disabled(v.saving).Clicked() {
-							v.chooseRecordDir()
-						}
-						if v.draft.RecordDir != "" && ui.Button(c.Key("record-dir-default"), "恢复默认").Disabled(v.saving).Clicked() {
-							v.draft.RecordDir = ""
+						if ui.Button(c, "视频转 GIF…").Clicked() {
+							s.showGIF()
 						}
 					})
-					v.fieldError(c, "recordDir")
-					ui.Checkbox(c.Key("ask-record-path"), &v.draft.AskRecordPath, "每次录屏和导出 GIF 时询问保存位置").Disabled(v.saving)
-				})
-				ui.Row(c).Gap(8).Children(func() {
-					if ui.Button(c, "打开录屏").Disabled(s.captureBusy).Clicked() {
-						s.showVideo()
-					}
-					if ui.Button(c, "视频转 GIF…").Clicked() {
-						s.showGIF()
-					}
-				})
-			} else if v.tab == 4 {
-				v.translateSettings(c)
-			} else {
-				ui.Text(c, "长截图").FontWeight(600)
-				ui.Checkbox(c.Key("automatic-scroll"), &v.draft.AutomaticScroll, "长截图自动向下滚动").Disabled(v.saving || !capture.ScrollingSupported())
-				ui.Text(c, "长截图需要持续共享所选窗口或显示器；截图快捷键授权与屏幕共享是两个独立权限。").FontSize(12).TextColor(c.Theme().TextMuted)
-				if v.streamIssue != "" {
-					ui.Text(c, v.streamIssue).FontSize(12).TextColor(c.Theme().Danger).Selectable()
+				} else if v.tab == 4 {
+					v.translateSettings(c)
 				} else {
-					ui.Text(c, "在鼠标所在显示器框选，松开后滚动页面或拖动滚动条。自动滚动不可用时，可缓慢手动滚动。").FontSize(12).TextColor(c.Theme().TextMuted)
-				}
-				if !capture.ScrollingSupported() {
-					ui.Text(c, "当前系统暂不支持长截图。").FontSize(12).TextColor(c.Theme().TextMuted)
-				}
-				if runtime.GOOS == "linux" {
-					ui.Text(c, "默认手动滚动；每块显示器首次使用时请选择对应共享来源，之后分别记住。自动模式需要额外的鼠标控制授权。").FontSize(12).TextColor(c.Theme().TextMuted)
-				}
-				ui.Row(c).Wrap().Gap(8).Children(func() {
-					if ui.Button(c, "打开长截图").Disabled(s.captureBusy || !capture.ScrollingSupported()).Clicked() {
-						s.showScroll()
-					}
-					if runtime.GOOS == "linux" {
-						if ui.Button(c, "更换共享来源").Disabled(s.captureBusy || v.saving).Clicked() {
-							v.app.worker(func() {
-								err := capture.ForgetScrollSource()
-								v.later(func() {
-									if err != nil {
-										v.notice = err.Error()
-										return
-									}
-									if s.scroll != nil {
-										s.scroll.start()
-									} else {
-										s.showScroll()
-									}
-								})
-							})
-						}
-						if ui.Button(c, "重新检查权限").Disabled(v.accessLoading || v.asking).Clicked() {
-							v.refreshAccess()
-						}
-					}
-				})
-				if runtime.GOOS == "linux" {
-					ui.Column(c).Padding(12, 14).Gap(8).Radius(8).Background(c.Theme().Surface).Border(1, c.Theme().Border).Children(func() {
-						ui.Text(c, "截图权限").FontWeight(600)
-						if v.accessLoading {
-							ui.Text(c, "正在读取权限…").FontSize(12).TextColor(c.Theme().TextMuted)
+					sectionHeading(c, "权限与长截图", "管理自动滚动行为及桌面环境的截图与共享权限。")
+					settingCard(c, func() {
+						ui.Text(c, "长截图").FontWeight(600)
+						ui.Checkbox(c.Key("automatic-scroll"), &v.draft.AutomaticScroll, "长截图自动向下滚动").Disabled(v.saving || !capture.ScrollingSupported())
+						ui.Text(c, "长截图需要持续共享所选窗口或显示器；截图快捷键授权与屏幕共享是两个独立权限。").FontSize(12).TextColor(t.TextMuted)
+						if v.streamIssue != "" {
+							ui.Text(c, v.streamIssue).FontSize(12).TextColor(t.Danger).Selectable()
 						} else {
-							hint := "使用系统选区界面。"
-							switch v.access {
-							case capture.AccessGranted:
-								hint = "已授权，截图直接进入选区。"
-							case capture.AccessUnknown:
-								hint = "尚未授权，截图使用系统选区。"
-							case capture.AccessDenied:
-								hint = "已拒绝，可在系统的应用设置中允许 " + brand.Name + " 截图。"
-							}
-							ui.Text(c, hint).FontSize(12).TextColor(c.Theme().TextMuted)
-							if v.access == capture.AccessUnknown {
-								label := "允许直接选区"
-								if v.asking {
-									label = "等待授权…"
-								}
-								ui.Row(c).Children(func() {
-									if ui.Button(c.Key("grant"), label).Disabled(v.asking || s.captureBusy).Clicked() {
-										v.askAccess()
-									}
-								})
-							}
+							ui.Text(c, "在鼠标所在显示器框选，松开后滚动页面或拖动滚动条。自动滚动不可用时，可缓慢手动滚动。").FontSize(12).TextColor(t.TextMuted)
 						}
+						if !capture.ScrollingSupported() {
+							ui.Text(c, "当前系统暂不支持长截图。").FontSize(12).TextColor(t.TextMuted)
+						}
+						if runtime.GOOS == "linux" {
+							ui.Text(c, "默认手动滚动；每块显示器首次使用时请选择对应共享来源，之后分别记住。自动模式需要额外的鼠标控制授权。").FontSize(12).TextColor(t.TextMuted)
+						}
+						ui.Row(c).Wrap().Gap(8).Children(func() {
+							if ui.Button(c, "打开长截图").Disabled(s.captureBusy || !capture.ScrollingSupported()).Clicked() {
+								s.showScroll()
+							}
+							if runtime.GOOS == "linux" {
+								if ui.Button(c, "更换共享来源").Disabled(s.captureBusy || v.saving).Clicked() {
+									v.app.worker(func() {
+										err := capture.ForgetScrollSource()
+										v.later(func() {
+											if err != nil {
+												v.notice = err.Error()
+												return
+											}
+											if s.scroll != nil {
+												s.scroll.start()
+											} else {
+												s.showScroll()
+											}
+										})
+									})
+								}
+								if ui.Button(c, "重新检查权限").Disabled(v.accessLoading || v.asking).Clicked() {
+									v.refreshAccess()
+								}
+							}
+						})
 					})
+					if runtime.GOOS == "linux" {
+						settingCard(c, func() {
+							ui.Text(c, "截图权限").FontWeight(600)
+							if v.accessLoading {
+								ui.Text(c, "正在读取权限…").FontSize(12).TextColor(t.TextMuted)
+							} else {
+								hint := "使用系统选区界面。"
+								switch v.access {
+								case capture.AccessGranted:
+									hint = "已授权，截图直接进入选区。"
+								case capture.AccessUnknown:
+									hint = "尚未授权，截图使用系统选区。"
+								case capture.AccessDenied:
+									hint = "已拒绝，可在系统的应用设置中允许 " + brand.Name + " 截图。"
+								}
+								ui.Text(c, hint).FontSize(12).TextColor(t.TextMuted)
+								if v.access == capture.AccessUnknown {
+									label := "允许直接选区"
+									if v.asking {
+										label = "等待授权…"
+									}
+									ui.Row(c).Children(func() {
+										if ui.Button(c.Key("grant"), label).Disabled(v.asking || s.captureBusy).Clicked() {
+											v.askAccess()
+										}
+									})
+								}
+							}
+						})
+					}
 				}
-			}
 
-			if v.confirming {
-				ui.Text(c, "请在配置确认框中选择是否设置 niri 快捷键。").FontSize(12).TextColor(c.Theme().TextMuted)
-			} else if v.saving {
-				ui.Text(c, "正在应用设置，请完成系统显示的快捷键设置。").FontSize(12).TextColor(c.Theme().TextMuted)
-			}
+				if v.confirming {
+					ui.Text(c, "请在配置确认框中选择是否设置 niri 快捷键。").FontSize(12).TextColor(t.TextMuted)
+				} else if v.saving {
+					ui.Text(c, "正在应用设置，请完成系统显示的快捷键设置。").FontSize(12).TextColor(t.TextMuted)
+				}
+			})
+
+			// Clean sticky footer bar.
+			ui.Row(c.Key("settings-footer")).FillWidth().Padding(10, 16).Gap(10).AlignItems(ui.Center).
+				Background(t.Background).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Children(func() {
+				if v.notice != "" {
+					ui.Text(c, v.notice).FontSize(12).TextColor(t.TextMuted).MaxLines(2).Grow(1).MinWidth(0).Tooltip(v.notice).Selectable()
+				} else {
+					ui.Spacer(c).Grow(1).MinWidth(0)
+				}
+				if ui.Button(c, "关闭").Shrink(0).Clicked() {
+					v.win.Close()
+				}
+				label := "保存设置"
+				if v.confirming {
+					label = "等待确认…"
+				} else if v.saving {
+					label = "保存中…"
+				}
+				if ui.PrimaryButton(c.Key("save"), label).Shrink(0).Disabled(v.saving || s.shortcutPending || v.recording).Clicked() {
+					v.save()
+				}
+			})
 		})
-		if v.notice != "" {
-			ui.Text(c, v.notice).FontSize(12).MaxHeight(64).Clip().Tooltip(v.notice).Selectable()
-		}
-		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-			if ui.Button(c, "关闭").Clicked() {
-				v.win.Close()
-			}
-			label := "保存设置"
-			if v.confirming {
-				label = "等待确认…"
-			} else if v.saving {
-				label = "保存中…"
-			}
-			if ui.PrimaryButton(c.Key("save"), label).Disabled(v.saving || s.shortcutPending || v.recording).Clicked() {
-				v.save()
-			}
+	}
+
+	if useSidebar {
+		ui.Row(c).Fill().Background(t.Background).Children(func() {
+			v.sidebar(c)
+			contentPane()
 		})
-	})
+	} else {
+		ui.Column(c).Fill().Background(t.Background).Children(contentPane)
+	}
 }
 
 func (v *settingsWindow) askAccess() {

@@ -25,13 +25,16 @@ func (a *App) pinnedView(c *ui.Context) {
 	ww, wh := c.Size()
 	z := math.Min(a.zoom, math.Min(float64(max(1, ww))/float64(a.image.Width), float64(max(1, wh))/float64(a.image.Height)))
 	a.displayZoom = z
+	list := a.history.Present()
+	a.ensureMosaicFor(list)
 	scene := &render.Scene{
 		Image:       a.bitmap,
 		Mosaic:      a.mosaic,
 		Width:       a.image.Width,
 		Height:      a.image.Height,
-		Annotations: a.history.Present(),
+		Annotations: list,
 		CornerRatio: a.history.ImageCornerRatio(),
+		Strokes:     &a.strokes,
 	}
 	root := ui.Box(c.Key("pinned")).Label("钉住的图片").Tooltip("Tab 显示操作；菜单键或 Shift+F10 打开菜单").Focusable().FocusRingOffset(-2).Fill().DragWindow().ContextMenu(a.contextMenu)
 	root.HandleInput(func(ev ui.InputEvent) bool {
@@ -63,7 +66,7 @@ func (a *App) pinnedView(c *ui.Context) {
 				render.Draw(p, scene)
 			})
 		})
-		p.Stroke(r, brand.Signal.Alpha(.85), 0, 1)
+		p.Stroke(r, brand.Selection(p.Theme().Dark).Alpha(.85), 0, 1)
 	})
 	root.Children(func() {
 		if (root.Hovered() || root.FocusWithin()) && ww >= capsuleMinWidth && wh >= 48 {
@@ -105,12 +108,16 @@ func (a *App) pinCapsule(c *ui.Context) {
 	})
 }
 
-// pinLayout is where the image sits inside the editing window, so pinning
-// keeps it in place on screen while the window's chrome goes.
+// imageOffset is where the image sits inside the editing window, so pinning
+// keeps it in place on screen while the window's bottom dock disappears.
 func (a *App) imageOffset(w, h int) (int, int) {
 	iw := int(math.Round(float64(a.image.Width) * a.zoom))
 	ih := int(math.Round(float64(a.image.Height) * a.zoom))
-	return railWidth + max(0, (w-railWidth-iw)/2), topBarHeight + max(0, (h-topBarHeight-ih)/2)
+	dockH := bottomBarHeight
+	if a.styleBarOpen() {
+		dockH += styleBarHeight
+	}
+	return max(0, (w-iw)/2), max(0, (h-dockH-ih)/2)
 }
 
 // TogglePin pins the image above other windows without chrome, or brings

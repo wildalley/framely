@@ -269,25 +269,28 @@ func (v *scrollWindow) view(c *ui.Context) {
 		return
 	}
 	t := c.Theme()
-	ui.Column(c).Fill().Padding(20).Gap(12).Children(func() {
-		panelHeader(c, "长截图", "框选滚动区域，自动拼接", func() {
-			state := "就绪"
-			switch {
-			case v.ending:
-				state = "正在生成…"
-			case v.paused:
-				state = "已暂停"
-			case v.running:
-				state = "采集中"
-			case v.busy || v.loading:
-				state = "准备中"
-			}
-			badge := ui.Badge(c, state).Shrink(0)
-			if v.running && !v.paused {
-				badge.Background(brand.Signal).TextColor(t.AccentText)
-			}
+	ui.Column(c).Fill().Background(t.Background).Children(func() {
+		ui.Column(c.Key("scroll-header")).FillWidth().Padding(14, 16, 10).
+			BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
+			panelHeader(c, "长截图", "框选滚动区域，自动拼接", func() {
+				state := "就绪"
+				switch {
+				case v.ending:
+					state = "正在生成…"
+				case v.paused:
+					state = "已暂停"
+				case v.running:
+					state = "采集中"
+				case v.busy || v.loading:
+					state = "准备中"
+				}
+				badge := ui.Badge(c, state).Shrink(0)
+				if v.running && !v.paused {
+					badge.Background(brand.Signal).TextColor(ui.Hex("#FFFFFF"))
+				}
+			})
 		})
-		ui.Scroll(c.Key("scroll-content")).Grow(1).MinHeight(0).Gap(12).Children(func() {
+		ui.Scroll(c.Key("scroll-content")).Grow(1).MinHeight(0).FillWidth().Padding(14, 16).Gap(12).Children(func() {
 			if !v.running {
 				ui.Text(c, "框选滚动内容，松开立即开始。截图过程中可从托盘查看或完成。").FontSize(12).TextColor(t.TextMuted)
 				if v.loading {
@@ -341,7 +344,7 @@ func (v *scrollWindow) view(c *ui.Context) {
 					}
 				})
 			} else {
-				ui.Column(c).Padding(14, 16).Gap(8).FillWidth().Radius(8).Background(t.Surface).Border(1, t.Border).Children(func() {
+				ui.Column(c).Padding(14, 16).Gap(8).FillWidth().Radius(10).Background(t.Surface).Border(1, t.Border).Children(func() {
 					ui.Text(c, "操作步骤").FontSize(12).FontWeight(600).TextColor(t.TextMuted)
 					ui.Text(c, "1. 选择共享的窗口或显示器").FontSize(13)
 					ui.Text(c, "2. 框选需要滚动的内容").FontSize(13)
@@ -349,7 +352,8 @@ func (v *scrollWindow) view(c *ui.Context) {
 				})
 			}
 		})
-		ui.Row(c).Gap(8).Wrap().Justify(ui.End).Children(func() {
+		ui.Row(c.Key("scroll-footer")).FillWidth().Padding(10, 16).Gap(8).Wrap().Justify(ui.End).
+			Background(t.Background).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Children(func() {
 			if ui.Button(c, "取消").Disabled(v.ending).Clicked() {
 				v.win.Close()
 			}
