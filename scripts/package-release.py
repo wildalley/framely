@@ -64,18 +64,25 @@ def run_hdiutil(*args, attempts=5):
         time.sleep(5 * attempt)
 
 
-def verify_ocr_resources(resources):
+def verify_ocr_resources(resources, goos=None):
     worker = resources / "framely-ocr"
     manifest = json.loads((worker / "manifest.json").read_text(encoding="utf-8"))
     if not manifest.get("offline") or manifest.get("protocol") != 2:
         raise ValueError("Offline OCR protocol 2 runtime is required")
     if manifest.get("engine") != "native-rust-ort":
         raise ValueError("Native Rust OCR worker is required")
-    suffix = ".exe" if platform.system() == "Windows" else ""
+    goos = goos or {"Linux": "linux", "Windows": "windows", "Darwin": "darwin"}[platform.system()]
+    suffix = ".exe" if goos == "windows" else ""
     exe = worker / ("framely-ocr" + suffix)
     if not exe.is_file():
         raise ValueError("Missing native framely-ocr binary")
-    if hashlib.sha256(exe.read_bytes()).hexdigest() != manifest.get("worker_sha256"):
+    # macOS bundle sealing rewrites Mach-O signatures, so the bundled copy is
+    # exercised (here and by TestPackagedOfflineWorker) instead of hashed.
+    if goos == "darwin":
+        version = subprocess.check_output([str(exe), "--version"], text=True, timeout=10)
+        if "(native-rust-ort)" not in version:
+            raise ValueError(f"Unexpected OCR worker: {version.strip()}")
+    elif hashlib.sha256(exe.read_bytes()).hexdigest() != manifest.get("worker_sha256"):
         raise ValueError("Native OCR binary checksum mismatch")
     libs = manifest.get("ort_libraries") or []
     if not libs:
@@ -190,7 +197,7 @@ def main():
     actual = subprocess.check_output([str(binary), "--version"], text=True).strip()
     if actual != f"Framely {version} (mygo)":
         raise ValueError(f"Unexpected application version: {actual}")
-    verify_ocr_resources(resources)
+    verify_ocr_resources(resources, goos)
     if goos != "darwin":
         capture = resources / ("framely-capture.exe" if goos == "windows" else "framely-capture")
         if not capture.is_file():

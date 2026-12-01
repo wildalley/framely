@@ -64,7 +64,7 @@ class BundleResourceTests(unittest.TestCase):
         (self.worker / "licenses").mkdir(parents=True)
         (self.worker / "models").mkdir()
         (self.worker / "licenses/LICENSE.jieba").write_text("license", encoding="utf-8")
-        exe = self.worker / ("framely-ocr" + (".exe" if package.platform.system() == "Windows" else ""))
+        exe = self.worker / "framely-ocr"
         exe.write_bytes(b"worker")
         (self.worker / "libonnxruntime.so").write_bytes(b"ort")
         (self.worker / "models/det.onnx").write_bytes(b"model")
@@ -77,7 +77,7 @@ class BundleResourceTests(unittest.TestCase):
 
     def verify(self):
         (self.worker / "manifest.json").write_text(json.dumps(self.manifest), encoding="utf-8")
-        package.verify_ocr_resources(self.resources)
+        package.verify_ocr_resources(self.resources, "linux")
 
     def test_current_resources_pass(self):
         self.verify()
@@ -91,6 +91,16 @@ class BundleResourceTests(unittest.TestCase):
             with self.assertRaises(ValueError, msg=field):
                 self.verify()
             self.manifest[field] = old
+
+    def test_darwin_runs_resigned_worker_instead_of_hashing(self):
+        self.manifest["worker_sha256"] = "changed-by-codesign"
+        (self.worker / "manifest.json").write_text(json.dumps(self.manifest), encoding="utf-8")
+        with patch.object(package.subprocess, "check_output", return_value="framely-ocr 0.5.0 (native-rust-ort)\n") as run:
+            package.verify_ocr_resources(self.resources, "darwin")
+        run.assert_called_once()
+        with patch.object(package.subprocess, "check_output", return_value="something else\n"):
+            with self.assertRaisesRegex(ValueError, "Unexpected OCR worker"):
+                package.verify_ocr_resources(self.resources, "darwin")
 
     def test_runtime_files_and_licenses_are_required(self):
         (self.worker / "libonnxruntime.so").unlink()
