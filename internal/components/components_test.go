@@ -58,3 +58,26 @@ func TestExplicitRootAndNamesAreValidated(t *testing.T) {
 		}
 	}
 }
+
+func TestRejectsWorldWritableWorkerOnUnix(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX permission bits check")
+	}
+	dir := t.TempDir()
+	worker := filepath.Join(dir, "framely-test-worker")
+	if err := os.WriteFile(worker, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(worker, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := findIn("framely-test-worker", []string{dir}, true); err == nil {
+		t.Fatal("accepted world-writable worker binary")
+	}
+	if err := os.Chmod(worker, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := findIn("framely-test-worker", []string{dir}, true); err != nil || got != worker {
+		t.Fatalf("safe worker rejected: %q, %v", got, err)
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"image"
 	"image/color"
+	"image/png"
 	"testing"
 
 	"github.com/wildalley/framely/internal/doc"
@@ -114,6 +115,14 @@ func TestWebPExportContainsMosaic(t *testing.T) {
 	flat, err := Flatten(img, Pixelate(img), []doc.Annotation{m})
 	if err != nil {
 		t.Fatal(err)
+	}
+	fastPNG, err := EncodeFastPNGContext(context.Background(), flat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decodedFast, err := png.Decode(bytes.NewReader(fastPNG))
+	if err != nil || decodedFast.Bounds().Dx() != 64 || decodedFast.Bounds().Dy() != 32 {
+		t.Fatalf("fast PNG encode failed decode: %v", err)
 	}
 	data, err := Encode(flat, WebP, 1)
 	if err != nil {

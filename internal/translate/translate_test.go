@@ -240,3 +240,21 @@ func TestDetectTranslatesChineseIntoEnglishAndTheRestIntoChinese(t *testing.T) {
 		}
 	}
 }
+
+func TestTranslationBlocksCrossHostRedirect(t *testing.T) {
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("cross-host redirect target should never be contacted")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer other.Close()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+"/v2/translate", http.StatusFound)
+	}))
+	defer srv.Close()
+
+	_, err := Translate(context.Background(), Options{Provider: DeepL, Key: "secret-key", Endpoint: srv.URL}, "hello")
+	if err == nil || !strings.Contains(err.Error(), "跨域名跳转") {
+		t.Fatalf("expected cross-host redirect block, got err=%v", err)
+	}
+}

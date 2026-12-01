@@ -155,6 +155,9 @@ func translationClient(client *http.Client) *http.Client {
 		if len(via) > 0 && via[0].URL.Scheme == "https" && req.URL.Scheme != "https" {
 			return errors.New("已阻止翻译接口跳转到 HTTP，以保护密钥和文字")
 		}
+		if len(via) > 0 && !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
+			return errors.New("已阻止翻译接口跨域名跳转，以保护密钥和文字")
+		}
 		if client.CheckRedirect != nil {
 			return client.CheckRedirect(req, via)
 		}

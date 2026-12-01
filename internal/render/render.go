@@ -30,6 +30,8 @@ type Scene struct {
 	// Dimmer reuses the highlight geometry across editor frames. Exports can
 	// leave it nil; a cache belongs to one renderer and is not shared with workers.
 	Dimmer *DimmerCache
+	// Strokes reuses compiled freehand ui.Paths across editor frames.
+	Strokes *StrokeCache
 }
 
 // TextFont is the family of text annotations; "" is the system's.
@@ -121,15 +123,8 @@ func drawAnnotation(p *ui.Painter, s *Scene, a *doc.Annotation) {
 		if len(a.Points) == 0 {
 			return
 		}
-		var path ui.Path
-		path.MoveTo(f(a.Points[0].X), f(a.Points[0].Y))
-		if len(a.Points) == 1 {
-			path.LineTo(f(a.Points[0].X)+0.01, f(a.Points[0].Y))
-		}
-		for _, pt := range a.Points[1:] {
-			path.LineTo(f(pt.X), f(pt.Y))
-		}
-		p.StrokePath(&path, width, stroke)
+		path := s.Strokes.pathFor(a)
+		p.StrokePath(path, width, stroke)
 	case doc.ToolText:
 		DrawText(p, a, a.TextValue())
 	case doc.ToolMosaic:
@@ -197,6 +192,46 @@ func RoundedRect(x, y, w, h, r float64) *ui.Path {
 	p.CubeTo(f(x), f(y+k), f(x+k), f(y), f(x+r), f(y))
 	p.Close()
 	return &p
+}
+
+// StrokeCache retains compiled freehand paths across frames for one renderer.
+type StrokeCache struct {
+	entries map[string]cachedStroke
+}
+
+type cachedStroke struct {
+	count int
+	first doc.Point
+	last  doc.Point
+	path  *ui.Path
+}
+
+func (c *StrokeCache) pathFor(a *doc.Annotation) *ui.Path {
+	n := len(a.Points)
+	first, last := a.Points[0], a.Points[n-1]
+	if c != nil && a.ID != "" {
+		if e, ok := c.entries[a.ID]; ok && e.count == n && e.first == first && e.last == last && e.path != nil {
+			return e.path
+		}
+	}
+	var path ui.Path
+	path.MoveTo(f(first.X), f(first.Y))
+	if n == 1 {
+		path.LineTo(f(first.X)+0.01, f(first.Y))
+	}
+	for _, pt := range a.Points[1:] {
+		path.LineTo(f(pt.X), f(pt.Y))
+	}
+	if c != nil && a.ID != "" {
+		if c.entries == nil {
+			c.entries = map[string]cachedStroke{}
+		}
+		if len(c.entries) > 256 {
+			clear(c.entries)
+		}
+		c.entries[a.ID] = cachedStroke{count: n, first: first, last: last, path: &path}
+	}
+	return &path
 }
 
 // DimmerCache retains only the current highlight geometry, never image pixels

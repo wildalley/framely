@@ -32,7 +32,7 @@ func Find(name string) (string, error) {
 		}
 		// Explicit configuration is authoritative: missing or stale development
 		// components must not silently fall back to another installed runtime.
-		return findIn(name, []string{override})
+		return findIn(name, []string{override}, false)
 	}
 	roots = append(roots, filepath.Join(base, "workers"))
 	if runtime.GOOS == "darwin" {
@@ -41,16 +41,19 @@ func Find(name string) (string, error) {
 	if home, err := os.UserHomeDir(); err == nil {
 		roots = append(roots, filepath.Join(home, ".local", "share", "framely", "workers"))
 	}
-	return findIn(name, roots)
+	return findIn(name, roots, true)
 }
 
-func findIn(name string, roots []string) (string, error) {
+func findIn(name string, roots []string, checkPerms bool) (string, error) {
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
 	for _, root := range roots {
 		for _, path := range []string{filepath.Join(root, name), filepath.Join(root, "framely-ocr", name)} {
 			if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+				if checkPerms && runtime.GOOS != "windows" && info.Mode().Perm()&0o002 != 0 {
+					return "", fmt.Errorf("拒绝加载权限不安全的组件 %s（请移除其他用户写权限）", path)
+				}
 				return filepath.Abs(path)
 			}
 		}

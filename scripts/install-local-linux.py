@@ -37,12 +37,18 @@ legacy_binary = binary.with_name('screenpin')
 applications = home / '.local/share/applications'
 desktop = applications / 'io.screenpin.desktop.desktop'
 icon = home / '.local/share/icons/hicolor/128x128/apps/framely.png'
-backup = repo / 'build/local-install-backup' / datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
+backup_root = repo / 'build/local-install-backup'
+backup = backup_root / datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
 log = repo / 'build/native/framely-local.log'
 
 version = json.loads((repo / 'mygo.json').read_text(encoding="utf-8"))['version']
 assert subprocess.check_output([str(source), '--version'], text=True).strip() == f'Framely {version} (mygo)'
 backup.mkdir(parents=True)
+# Keep only the 2 most recent backups so local installs do not accumulate gigabytes.
+if backup_root.is_dir():
+    old_backups = sorted((p for p in backup_root.iterdir() if p.is_dir() and p != backup), key=lambda p: p.name)
+    for stale in old_backups[:-1]:
+        shutil.rmtree(stale, ignore_errors=True)
 for path, name in [(binary, 'framely'), (legacy_binary, 'screenpin'),
                    (applications / 'screenpin.desktop', 'screenpin.desktop'),
                    (desktop, desktop.name), (icon, 'framely.png')]:

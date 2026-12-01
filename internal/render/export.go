@@ -106,6 +106,27 @@ func FlattenRegion(src, mosaic *image.RGBA, list []doc.Annotation, ratio float64
 	return out, nil
 }
 
+// EncodeFastPNGContext encodes img as a PNG with BestSpeed compression for
+// latency-sensitive clipboard copies where file size is secondary.
+func EncodeFastPNGContext(ctx context.Context, img *image.RGBA) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if img == nil || img.Bounds().Empty() {
+		return nil, errors.New("无法编码空图片")
+	}
+	var buf bytes.Buffer
+	out := contextWriter{ctx, &buf}
+	enc := png.Encoder{CompressionLevel: png.BestSpeed}
+	if err := enc.Encode(out, img); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
 // Encode encodes img in format; quality, from 0 to 1, applies to lossy ones.
 func Encode(img *image.RGBA, format Format, quality float64) ([]byte, error) {
 	return EncodeContext(context.Background(), img, format, quality)
