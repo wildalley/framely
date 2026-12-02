@@ -53,6 +53,11 @@ type application struct {
 	video                     *videoWindow
 	recordingSetup            recordingSetup
 	operations                int
+	idleTrimTimer             *time.Timer
+	idleTrimGen               uint64
+	idleTrimDelay             time.Duration
+	idleTrimDispatch          func(func())
+	idleTrimFunc              func()
 }
 
 func Run(launch Launch) error {
@@ -113,6 +118,7 @@ func Run(launch Launch) error {
 	})
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
 		s.cancel()
+		s.cancelIdleTrim()
 		// Do not wait for a manager lock on the UI thread: its worker may be
 		// registering a native shortcut by dispatching to this very thread.
 		mygo.GlobalShortcut.UnregisterAll()
@@ -234,12 +240,16 @@ func (s *application) maybeQuit() {
 		return
 	}
 	if s.tray == nil && s.operations == 0 && len(s.images) == 0 && s.settings == nil {
+		s.cancelIdleTrim()
 		mygo.App.Quit()
+		return
 	}
+	s.scheduleIdleTrim()
 }
 
 func (s *application) showPicture(picture editor.Picture, target *mygo.Rectangle, token string) {
 	defer picture.Close()
+	s.cancelIdleTrim()
 	if s.scroll != nil && s.scroll.running {
 		s.scroll.show()
 	}
@@ -302,6 +312,7 @@ func (s *application) beginPicture(load func(context.Context) (editor.Picture, *
 	if s.ctx.Err() != nil {
 		return
 	}
+	s.cancelIdleTrim()
 	s.operations++
 	s.worker(func() {
 		picture, target, token, err := load(s.ctx)
