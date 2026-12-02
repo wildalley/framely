@@ -150,7 +150,7 @@ func (a *App) Open(parent context.Context, picture Picture, target *mygo.Rectang
 		Title: a.title + " — " + brand.Name, Width: minWidth, Height: minHeight,
 		MinWidth: minWidth, MinHeight: minHeight, UseContentSize: true,
 		Frameless: true, DisableMaximize: true, DisableFullScreen: true,
-		Hidden: true, Content: ui.View(a.view),
+		Vibrancy: brand.WindowVibrancy(), Hidden: true, Content: ui.View(a.view),
 	})
 	a.win.OnClosed(a.release)
 	a.zoom = a.fitZoom()
@@ -397,7 +397,20 @@ func (a *App) panBounds(stageW, stageH float32, zoom float64) (float64, float64)
 	cw := float64(a.image.Width+pad*2) * zoom
 	ch := float64(a.image.Height+pad*2) * zoom
 	const margin = 16.0
-	return math.Max(0, (cw+margin-float64(stageW))/2), math.Max(0, (ch+margin-float64(stageH))/2)
+	mx := math.Max(0, (cw+margin-float64(stageW))/2)
+	my := math.Max(0, (ch+margin-float64(stageH))/2)
+	if brand.Glass() {
+		dockClear := float64(bottomBarHeight + 18)
+		if a.styleBarOpen() {
+			dockClear += float64(styleBarHeight + 8)
+		}
+		// Allow scrolling the image upward enough so its bottom edge rises
+		// cleanly above the floating glass dock(s) for bottom-edge annotation.
+		if overlap := (float64(stageH)+ch)/2 - (float64(stageH) - dockClear); overlap > 0 {
+			my = math.Max(my, overlap+8)
+		}
+	}
+	return mx, my
 }
 
 func (a *App) canPan() bool {
@@ -439,7 +452,11 @@ func (a *App) wantedSize() (int, int) {
 		return w, h
 	}
 	w := int(math.Round(float64(a.image.Width) * a.zoom))
-	h := int(math.Round(float64(a.image.Height)*a.zoom)) + bottomBarHeight
+	extraH := bottomBarHeight
+	if brand.Glass() {
+		extraH = 0
+	}
+	h := int(math.Round(float64(a.image.Height)*a.zoom)) + extraH
 	if a.panel == PanelStyle {
 		h = max(h, styleHeight+bottomBarHeight)
 	}

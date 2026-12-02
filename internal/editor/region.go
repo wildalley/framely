@@ -230,7 +230,12 @@ func (p *imagePicker) view(c *ui.Context) {
 			p.adjust(key.dx, key.dy, true)
 		}
 	}
-	ui.Column(c).Fill().Padding(12).Gap(10).Children(func() {
+	if c.Vibrancy() {
+		c.Root().Background(ui.Transparent)
+	}
+	col := ui.Column(c).Fill().Padding(12).Gap(10)
+	brand.ApplyPanelBackdrop(c, col)
+	col.Children(func() {
 		ui.Row(c).Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8).Children(func() {
 			ui.Text(c, p.title).FontWeight(600)
 			if sel := p.selection(); !sel.Empty() {

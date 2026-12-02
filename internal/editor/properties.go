@@ -60,14 +60,32 @@ func (a *App) styleBar(c *ui.Context, width float32) {
 	sel := a.selectedAnnotation()
 	t := c.Theme()
 
+	renderStyleBar := func(gap float32, children func()) {
+		if brand.Glass() {
+			ui.Row(c.Key("properties-host")).Absolute().Left(8).Right(8).Bottom(10 + 40 + 6).Justify(ui.Center).PassThrough().Children(func() {
+				row := ui.Row(c.Key("properties")).Label("快捷属性").Height(styleBarHeight).
+					Padding(4, 10).Gap(gap).MaxWidthPercent(100).AlignItems(ui.Center).Disabled(a.busy).
+					Radius(12).Shadow(0, 10, 28, 0, ui.RGBA(0, 0, 0, .28))
+				brand.ApplyGlass(row, 0.14, t.Surface, t.Border)
+				row.Children(children)
+			})
+			return
+		}
+		row := ui.Row(c.Key("properties")).Label("快捷属性").Height(styleBarHeight).
+			Padding(0, 10).Gap(gap).AlignItems(ui.Center).Disabled(a.busy).
+			FillWidth().Background(t.Surface).BorderWidth(1, 0, 0, 0).BorderColor(t.Border)
+		row.Children(children)
+	}
+
 	if target == doc.ToolMosaic {
-		ui.Row(c.Key("properties")).Label("快捷属性").FillWidth().Height(styleBarHeight).
-			Padding(0, 10).Gap(8).AlignItems(ui.Center).
-			Background(t.Surface).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).
-			Disabled(a.busy).Children(func() {
+		renderStyleBar(8, func() {
 			ui.Text(c, "打码方式").FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(0)
 			a.blurModeSegmented(c, style.Blur)
-			ui.Spacer(c).Grow(1).MinWidth(0)
+			if !brand.Glass() {
+				ui.Spacer(c).Grow(1).MinWidth(0)
+			} else if sel != nil {
+				toolbarDivider(c, "mosaic-div-sel")
+			}
 			if sel != nil {
 				if compactIconButton(c, "quick-layer-down", iconDown, "下移一层").Clicked() {
 					a.moveLayer(-1)
@@ -88,10 +106,7 @@ func (a *App) styleBar(c *ui.Context, width float32) {
 	if compact {
 		barGap = 4
 	}
-	ui.Row(c.Key("properties")).Label("快捷属性").FillWidth().Height(styleBarHeight).
-		Padding(0, 10).Gap(barGap).AlignItems(ui.Center).
-		Background(t.Surface).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).
-		Disabled(a.busy).Children(func() {
+	renderStyleBar(barGap, func() {
 		// Color palette dots with exact geometric centering.
 		ui.Row(c.Key("colors")).Gap(2).AlignItems(ui.Center).Shrink(0).Children(func() {
 			for _, col := range doc.Colors {
@@ -138,7 +153,11 @@ func (a *App) styleBar(c *ui.Context, width float32) {
 			a.changeStyle(func(s *doc.Style) { s.Opacity = v / 100 }, live)
 		})
 
-		ui.Spacer(c).Grow(1).MinWidth(0)
+		if brand.Glass() {
+			toolbarDivider(c, "style-div-more")
+		} else {
+			ui.Spacer(c).Grow(1).MinWidth(0)
+		}
 
 		// Quick layer & delete controls when an annotation is selected and room permits.
 		if sel != nil && width >= 660 {
@@ -172,8 +191,11 @@ func (a *App) styleBar(c *ui.Context, width float32) {
 
 func (a *App) blurModeSegmented(c *ui.Context, blur bool) {
 	t := c.Theme()
-	ui.Row(c.Key("mosaic-mode")).Height(26).Gap(2).Padding(2).Radius(7).Shrink(0).
-		Background(t.Background).Border(1, t.Border).Children(func() {
+	row := ui.Row(c.Key("mosaic-mode")).Height(26).Gap(2).Shrink(0).AlignItems(ui.Center)
+	if !brand.Glass() {
+		row.Padding(2).Radius(7).Background(t.Background).Border(1, t.Border.Alpha(.75))
+	}
+	row.Children(func() {
 		for _, opt := range []struct {
 			key   string
 			label string
@@ -219,17 +241,32 @@ func (a *App) adjustStepNumber(delta int) {
 
 func (a *App) stepStepper(c *ui.Context, step int) {
 	t := c.Theme()
-	ui.Row(c.Key("step-number")).Height(26).Gap(2).Padding(2).Radius(7).AlignItems(ui.Center).Shrink(0).
-		Background(t.Background).Border(1, t.Border).Children(func() {
+	row := ui.Row(c.Key("step-number")).Height(26).Gap(2).AlignItems(ui.Center).Shrink(0)
+	if !brand.Glass() {
+		row.Padding(2).Radius(7).Background(t.Background).Border(1, t.Border.Alpha(.75))
+	}
+	row.Children(func() {
 		dec := ui.Button(c.Key("step-dec"), "−").Size(20, 20).Padding(0).Radius(5).FontSize(12).Center().Shrink(0).
 			Border(0, ui.Transparent).Disabled(step <= 1).Label("减小序号")
-		if dec.Clicked() {
+		decBg := ui.Transparent
+		if dec.Pressed() {
+			decBg = t.SurfacePressed
+		} else if dec.Hovered() {
+			decBg = t.SurfaceHover
+		}
+		if dec.Background(decBg).Clicked() {
 			a.adjustStepNumber(-1)
 		}
 		ui.Textf(c, "#%d", max(1, step)).FontFeatures("tnum").FontSize(11).FontWeight(600).Padding(0, 4).SingleLine().Shrink(0)
 		inc := ui.Button(c.Key("step-inc"), "+").Size(20, 20).Padding(0).Radius(5).FontSize(12).Center().Shrink(0).
 			Border(0, ui.Transparent).Disabled(step >= 999).Label("增大序号")
-		if inc.Clicked() {
+		incBg := ui.Transparent
+		if inc.Pressed() {
+			incBg = t.SurfacePressed
+		} else if inc.Hovered() {
+			incBg = t.SurfaceHover
+		}
+		if inc.Background(incBg).Clicked() {
 			a.adjustStepNumber(1)
 		}
 	})
@@ -352,8 +389,11 @@ const (
 // presetRow is a compact segmented control; the chosen preset is highlighted.
 func (a *App) presetRow(c *ui.Context, key string, presets []preset, value float64, size func(float64) float32, kind glyph, set func(float64)) {
 	t := c.Theme()
-	ui.Row(c.Key(key)).Height(26).Gap(1).Padding(2).Radius(7).Shrink(0).
-		Background(t.Background).Border(1, t.Border).Children(func() {
+	row := ui.Row(c.Key(key)).Height(26).Gap(1).AlignItems(ui.Center).Shrink(0)
+	if !brand.Glass() {
+		row.Padding(2).Radius(7).Background(t.Background).Border(1, t.Border.Alpha(.75))
+	}
+	row.Children(func() {
 		for _, p := range presets {
 			on := math.Abs(value-p.value) < 1e-3
 			name := map[string]string{"stroke": "粗细", "font": "字号", "corner": "边角"}[key]

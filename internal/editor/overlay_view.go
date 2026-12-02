@@ -208,9 +208,14 @@ func (s *pick) actionBar(c *ui.Context, v *pickView, sel doc.Rect, w, h float32)
 	if compact {
 		barWidth = 10 + 2*32 + copyWidth + textWidth("更多", 16) + 3*2
 	}
+	radius := float32(10)
+	if brand.Glass() {
+		radius = 12
+	}
 	bar := ui.Row(c.Key("pick-actions")).Role(ui.RoleToolbar).FocusGroup(ui.Horizontal).Label("选区操作").
-		Absolute().Size(barWidth, barHeight).Padding(4).Gap(2).AlignItems(ui.Center).Radius(10).
-		Background(t.Background).Border(1, t.Border).Shadow(0, 10, 28, 0, ui.RGBA(0, 0, 0, .28))
+		Absolute().Size(barWidth, barHeight).Padding(4).Gap(2).AlignItems(ui.Center).Radius(radius).
+		Shadow(0, 10, 28, 0, ui.RGBA(0, 0, 0, .28))
+	brand.ApplyGlass(bar, 0.14, t.Background, t.Border)
 	top := float32(sel.Y+sel.H) + 8
 	if top+barHeight > h-8 {
 		top = float32(sel.Y) - 8 - barHeight
@@ -262,7 +267,14 @@ func (s *pick) actionBar(c *ui.Context, v *pickView, sel doc.Rect, w, h float32)
 				return
 			}
 		} else {
-			ui.Button(c.Key("pick-more"), "更多").Size(textWidth("更多", 16), 32).Padding(0, 8).Radius(7).FontSize(12).Border(0, ui.Transparent).Label("更多选区操作").Menu(func(m *ui.Menu) {
+			moreBtn := ui.Button(c.Key("pick-more"), "更多").Size(textWidth("更多", 16), 32).Padding(0, 8).Radius(7).FontSize(12).Border(0, ui.Transparent).Label("更多选区操作")
+			mbg := ui.Transparent
+			if moreBtn.Pressed() {
+				mbg = t.SurfacePressed
+			} else if moreBtn.Hovered() {
+				mbg = t.SurfaceHover
+			}
+			moreBtn.Background(mbg).Menu(func(m *ui.Menu) {
 				for _, it := range tools {
 					if m.Item(it.label).Chosen() {
 						choose(Pick{Action: PickEdit, Tool: it.tool})

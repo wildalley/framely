@@ -178,6 +178,8 @@ func (a *App) cornerControl(c *ui.Context, key, label string, ratio float64, set
 			toggle := ui.Toggle(c.Key(fmt.Sprintf("%s-%d", key, percent)), &on, fmt.Sprintf("%d%%", percent)).Label(fmt.Sprintf("%s %d%%", label, percent)).Height(24).Padding(0, 6).Radius(6).FontSize(11)
 			if on {
 				toggle.Background(brand.Soft(c)).TextColor(brand.Ink(c)).Border(1, c.Theme().Accent)
+			} else if brand.Glass() {
+				brand.GlassButton(c, toggle)
 			}
 			if toggle.Changed() {
 				a.finishEditing()
@@ -192,7 +194,7 @@ func (a *App) appearancePanel(c *ui.Context, style *doc.Style, maxHeight float32
 	theme.ScrollbarWidth = 3
 	theme.Scrollbar = theme.Text.Alpha(.5)
 	h := max(float32(190), maxHeight)
-	ui.Themed(c, &theme).Width(styleWidth).Height(h).Padding(10).Gap(8).Children(func() {
+	ui.Themed(c, &theme).Background(ui.Transparent).Width(styleWidth).Height(h).Padding(10).Gap(8).Children(func() {
 		before := a.appearanceTab
 		ui.Tabs(c, &a.appearanceTab, "标注", "截图")
 		if before != a.appearanceTab {
@@ -207,7 +209,7 @@ func (a *App) appearancePanel(c *ui.Context, style *doc.Style, maxHeight float32
 				}
 			} else {
 				a.cornerControl(c, "image-corners", "截图圆角", a.history.ImageCornerRatio(), func(v float64, _ bool) { a.history.SetImageCornerRatio(v) })
-				ui.Box(c).FillWidth().Height(1).Background(c.Theme().Border)
+				ui.Box(c).FillWidth().Height(1).Background(brand.GlassDivider(c))
 				panelTitle(c, "美化导出", "复制与保存生效")
 				ui.Row(c.Key("beautify-presets")).FillWidth().Gap(5).Wrap().Children(func() {
 					t := c.Theme()
@@ -219,9 +221,9 @@ func (a *App) appearancePanel(c *ui.Context, style *doc.Style, maxHeight float32
 						if on {
 							chip.Background(brand.Soft(c)).Border(1, t.Accent)
 						} else if chip.Hovered() {
-							chip.Background(t.SurfaceHover).Border(1, t.Border)
+							chip.Background(t.SurfaceHover).Border(1, brand.GlassWellBorder(c))
 						} else {
-							chip.Background(t.Surface).Border(1, t.Border)
+							chip.Background(brand.GlassWell(c)).Border(1, brand.GlassWellBorder(c))
 						}
 						chip.Children(func() {
 							if preset != render.BeautifyNone {

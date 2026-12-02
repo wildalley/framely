@@ -6,6 +6,7 @@ import (
 	"math"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/wildalley/framely/internal/brand"
 	"github.com/wildalley/framely/internal/capture"
 	"github.com/wildalley/framely/internal/doc"
 	"github.com/wildalley/framely/internal/render"
@@ -293,21 +294,37 @@ func (a *App) drawCropOverlay(p *ui.Painter, r ui.Rect, zoom float64, accent ui.
 
 func (a *App) cropBar(c *ui.Context) {
 	t := c.Theme()
-	ui.Row(c.Key("crop-bar")).Label("裁剪工具栏").FillWidth().Height(styleBarHeight).
-		Padding(0, 10).Gap(8).AlignItems(ui.Center).
-		Background(t.Surface).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Children(func() {
+	children := func() {
 		ui.Text(c, "裁剪区域").FontSize(12).FontWeight(600).SingleLine()
 		ui.Textf(c, "%d × %d px", a.cropRect.Dx(), a.cropRect.Dy()).
 			FontFeatures("tnum").FontSize(12).TextColor(t.TextMuted).SingleLine()
-		ui.Spacer(c).Grow(1).MinWidth(0)
-		if ui.Button(c.Key("crop-reset"), "重置选区").Height(28).Padding(0, 10).Radius(7).FontSize(12).Clicked() {
+		if brand.Glass() {
+			toolbarDivider(c, "crop-div")
+		} else {
+			ui.Spacer(c).Grow(1).MinWidth(0)
+		}
+		if brand.GlassButton(c, ui.Button(c.Key("crop-reset"), "重置选区").Height(28).Padding(0, 10).Radius(7).FontSize(12)).Clicked() {
 			a.resetCropRect()
 		}
-		if ui.Button(c.Key("crop-cancel"), "取消").Height(28).Padding(0, 10).Radius(7).FontSize(12).Clicked() {
+		if brand.GlassButton(c, ui.Button(c.Key("crop-cancel"), "取消").Height(28).Padding(0, 10).Radius(7).FontSize(12)).Clicked() {
 			a.cancelCrop()
 		}
 		if ui.PrimaryButton(c.Key("crop-apply"), "应用裁剪").Height(28).Padding(0, 12).Radius(7).FontSize(12).Clicked() {
 			a.applyCrop()
 		}
-	})
+	}
+	if brand.Glass() {
+		ui.Row(c.Key("crop-bar-host")).Absolute().Left(8).Right(8).Bottom(10 + 40 + 6).Justify(ui.Center).PassThrough().Children(func() {
+			row := ui.Row(c.Key("crop-bar")).Label("裁剪工具栏").Height(styleBarHeight).
+				Padding(4, 10).Gap(8).MaxWidthPercent(100).AlignItems(ui.Center).
+				Radius(12).Shadow(0, 10, 28, 0, ui.RGBA(0, 0, 0, .28))
+			brand.ApplyGlass(row, 0.14, t.Surface, t.Border)
+			row.Children(children)
+		})
+		return
+	}
+	row := ui.Row(c.Key("crop-bar")).Label("裁剪工具栏").Height(styleBarHeight).
+		Padding(0, 10).Gap(8).AlignItems(ui.Center).
+		FillWidth().Background(t.Surface).BorderWidth(1, 0, 0, 0).BorderColor(t.Border)
+	row.Children(children)
 }

@@ -113,14 +113,24 @@ func (a *App) view(c *ui.Context) {
 		return
 	}
 	ww, wh := c.Size()
+	glassOn := brand.Glass()
+	if c.Vibrancy() {
+		c.Root().Background(ui.Transparent)
+	}
 	dockH := float32(bottomBarHeight)
-	if a.styleBarOpen() {
+	if !glassOn && a.styleBarOpen() {
 		dockH += styleBarHeight
 	}
 	stageW, stageH := max(1, ww), max(1, wh-dockH)
-	innerW, innerH := max(1, stageW-16), max(1, stageH-16)
+	fitH := max(1, wh-dockH-16)
+	innerW := max(1, stageW-16)
+	if glassOn {
+		stageH = max(1, wh)
+		fitH = max(1, wh)
+		innerW = max(1, stageW)
+	}
 	padPx := a.stagePaddingPx()
-	fitZ := math.Min(float64(innerW)/float64(a.image.Width+padPx*2), float64(innerH)/float64(a.image.Height+padPx*2))
+	fitZ := math.Min(float64(innerW)/float64(a.image.Width+padPx*2), float64(fitH)/float64(a.image.Height+padPx*2))
 	z := math.Min(a.zoom, fitZ)
 	if a.userZoomed {
 		z = clamp(a.zoom, minZoom, maxZoom)
@@ -135,8 +145,29 @@ func (a *App) view(c *ui.Context) {
 	contentTop := float32((float64(stageH)-contentH)/2 + a.panY)
 
 	var styleAnchor ui.Element
-	ui.Column(c).Fill().Background(brand.Stage(c)).Children(func() {
-		stage := ui.Box(c.Key("stage")).Grow(1).FillWidth().MinHeight(0).Clip().Background(brand.Stage(c))
+	root := ui.Column(c).Fill()
+	switch {
+	case c.Vibrancy():
+		root.Background(ui.Transparent)
+	case glassOn && c.Theme().Dark:
+		root.Background(ui.Hex("#0B0C11"))
+	case glassOn:
+		root.Background(ui.Hex("#E6EAF2"))
+	default:
+		root.Background(brand.Stage(c))
+	}
+	root.Children(func() {
+		stage := ui.Box(c.Key("stage")).Grow(1).FillWidth().MinHeight(0).Clip()
+		switch {
+		case c.Vibrancy():
+			stage.Background(ui.Transparent)
+		case glassOn && c.Theme().Dark:
+			stage.Gradient(ui.Hex("#161922"), ui.Hex("#0B0C11"), 180)
+		case glassOn:
+			stage.Gradient(ui.Hex("#F5F7FB"), ui.Hex("#E4E8F2"), 180)
+		default:
+			stage.Background(brand.Stage(c))
+		}
 		if !canPan {
 			stage.DragWindow()
 		}
@@ -161,25 +192,6 @@ func (a *App) view(c *ui.Context) {
 					a.canvas(c, z)
 				}
 			})
-			if canPan {
-				ui.Box(c.Key("stage-scrollbars")).Absolute().Left(0).Top(0).Size(stageW, stageH).PassThrough().Draw(func(p *ui.Painter, r ui.Rect) {
-					ink := c.Theme().Text.Alpha(.28)
-					if maxPanY > 0.5 {
-						totalH := float32(contentH + 16)
-						thumbH := max(28, r.H*(r.H/totalH))
-						frac := float32((maxPanY - a.panY) / (2 * maxPanY))
-						y := r.Y + 4 + frac*(r.H-8-thumbH)
-						p.Fill(ui.Rect{X: r.X + r.W - 7, Y: y, W: 4, H: thumbH}, ink, 2)
-					}
-					if maxPanX > 0.5 {
-						totalW := float32(contentW + 16)
-						thumbW := max(28, r.W*(r.W/totalW))
-						frac := float32((maxPanX - a.panX) / (2 * maxPanX))
-						x := r.X + 4 + frac*(r.W-8-thumbW)
-						p.Fill(ui.Rect{X: x, Y: r.Y + r.H - 7, W: thumbW, H: 4}, ink, 2)
-					}
-				})
-			}
 		})
 		a.styleBar(c, ww)
 		styleAnchor = a.bottomBar(c, ww)
@@ -391,10 +403,12 @@ func iconButton(c *ui.Context, key string, svg *ui.SVG, label string, disabled b
 		Label(label).Tooltip(label).Disabled(disabled).
 		Border(0, ui.Transparent)
 	bg := ui.Transparent
-	if b.Pressed() {
-		bg = c.Theme().SurfacePressed
-	} else if b.Hovered() {
-		bg = c.Theme().SurfaceHover
+	if !disabled {
+		if b.Pressed() {
+			bg = c.Theme().SurfacePressed
+		} else if b.Hovered() {
+			bg = c.Theme().SurfaceHover
+		}
 	}
 	b.Background(bg)
 	return b.Children(func() { ui.Icon(c, svg).Size(17, 17).Shrink(0) })
@@ -410,9 +424,9 @@ func iconToggle(c *ui.Context, key string, svg *ui.SVG, label string, on *bool, 
 		// A soft accent tile with subtle border and accent glyph marks the active tool.
 		bg = brand.Soft(c)
 		b.TextColor(brand.Ink(c)).Border(1, brand.Ink(c).Alpha(.16))
-	case b.Pressed():
+	case !disabled && b.Pressed():
 		bg = c.Theme().SurfacePressed
-	case b.Hovered():
+	case !disabled && b.Hovered():
 		bg = c.Theme().SurfaceHover
 	}
 	b.Background(bg)
@@ -429,18 +443,24 @@ const (
 )
 
 func toolbarDivider(c *ui.Context, key string) {
-	ui.Box(c.Key(key)).Width(1).Height(18).Margin(0, 3).Background(c.Theme().Border).Shrink(0)
+	ui.Box(c.Key(key)).Width(1).Height(18).Margin(0, 3).Background(brand.GlassDivider(c)).Shrink(0)
 }
 
 func (a *App) bottomBar(c *ui.Context, width float32) ui.Element {
 	var styleAnchor ui.Element
 	t := c.Theme()
-	ui.Row(c.Key("bottom-bar")).FillWidth().Height(bottomBarHeight).Padding(0, 8).Gap(4).AlignItems(ui.Center).
-		Background(t.Background).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).DragWindow().Children(func() {
-		// Annotation tool strip on the left inside a subtle pill well.
-		ui.Row(c.Key("tools")).Role(ui.RoleToolbar).FocusGroup(ui.Horizontal).Label("标注工具").
-			Gap(1).Padding(2).Radius(9).Background(t.Surface).Border(1, t.Border.Alpha(.75)).
-			AlignItems(ui.Center).Shrink(0).Disabled(a.busy).Children(func() {
+	glassOn := brand.Glass()
+	buildContent := func() {
+		// Annotation tool strip on the left; in Glass mode icons sit directly
+		// on the glass surface without a nested box, matching the selection bar.
+		toolsRow := ui.Row(c.Key("tools")).Role(ui.RoleToolbar).FocusGroup(ui.Horizontal).Label("标注工具").
+			AlignItems(ui.Center).Shrink(0).Disabled(a.busy)
+		if glassOn {
+			toolsRow.Gap(2).Padding(0)
+		} else {
+			toolsRow.Gap(1).Padding(2).Radius(9).Background(t.Surface).Border(1, t.Border.Alpha(.75))
+		}
+		toolsRow.Children(func() {
 			for _, it := range toolItems {
 				on := a.tool == it.tool
 				disabled := it.tool == doc.ToolMosaic && !a.canMosaic()
@@ -473,7 +493,7 @@ func (a *App) bottomBar(c *ui.Context, width float32) ui.Element {
 		toolbarDivider(c, "div-tools")
 
 		// History, zoom, capture extensions and export actions; overflows cleanly into More on narrow windows.
-		ui.Toolbar(c.Key("actions"), func() {
+		actionsBar := ui.Toolbar(c.Key("actions"), func() {
 			if iconButton(c, "undo", iconUndo, "撤销 ("+commandKey()+"+Z)", a.busy || (!a.history.CanUndo() && a.cropUndo == nil)).Clicked() {
 				a.undo()
 			}
@@ -559,9 +579,14 @@ func (a *App) bottomBar(c *ui.Context, width float32) ui.Element {
 			if iconButton(c, "settings", iconSettings, "设置与快捷键", a.OnSettings == nil).Clicked() {
 				a.OnSettings()
 			}
-		}).Label("图片操作").Grow(1).MinWidth(0).Height(36).Padding(0).Gap(2)
+		}).Label("图片操作").MinWidth(0).Height(32).Padding(0).Gap(2)
+		if !glassOn {
+			actionsBar.Grow(1)
+		} else {
+			actionsBar.Shrink(1)
+		}
 
-		copyBtn := ui.PrimaryButton(c.Key("copy"), "复制").Height(32).Padding(0, 14).Radius(8).Shrink(0).Disabled(a.busy).
+		copyBtn := ui.PrimaryButton(c.Key("copy"), "复制").Height(32).FontSize(12).Padding(0, 12).Radius(7).Shrink(0).Disabled(a.busy).
 			Tooltip("复制图片 (" + commandKey() + "+C)")
 		if copyBtn.Clicked() {
 			a.Copy()
@@ -569,7 +594,20 @@ func (a *App) bottomBar(c *ui.Context, width float32) ui.Element {
 		if iconButton(c, "close", iconClose, "关闭图片", false).Clicked() {
 			a.Close()
 		}
-	})
+	}
+
+	if glassOn {
+		ui.Row(c.Key("bottom-bar-host")).Absolute().Left(8).Right(8).Bottom(10).Justify(ui.Center).PassThrough().Children(func() {
+			bar := ui.Row(c.Key("bottom-bar")).Height(40).Padding(4).Gap(2).MaxWidthPercent(100).
+				AlignItems(ui.Center).Radius(12).Shadow(0, 10, 28, 0, ui.RGBA(0, 0, 0, .28)).DragWindow()
+			brand.ApplyGlass(bar, 0.14, t.Background, t.Border)
+			bar.Children(buildContent)
+		})
+	} else {
+		bar := ui.Row(c.Key("bottom-bar")).Height(bottomBarHeight).Padding(0, 8).Gap(4).AlignItems(ui.Center).DragWindow().
+			FillWidth().Background(t.Background).BorderWidth(1, 0, 0, 0).BorderColor(t.Border)
+		bar.Children(buildContent)
+	}
 	return styleAnchor
 }
 
@@ -584,10 +622,14 @@ func (a *App) stylePopover(c *ui.Context, anchor ui.Element, windowHeight float3
 	panel := ui.PopoverBase(c.Key("style-popover"), anchor, &open, func(p ui.Element) {
 		// Anchor explicitly above the bottom dock with a clean floating gap so
 		// the popover never sits flush on top of the toolbar or flips awkwardly.
+		radius := float32(12)
+		if brand.Glass() {
+			radius = 14
+		}
 		p.AttachTo(anchor, ui.AnchorTopStart, ui.AnchorBottomStart).
-			Margin(0, 0, 10, 0).Padding(0).Radius(12).
-			Background(t.Background).Border(1, t.Border).
-			Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, .22))
+			Margin(0, 0, 10, 0).Padding(0).Radius(radius).Clip().
+			Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, .26))
+		brand.ApplyGlass(p, 0.08, t.Background, t.Border)
 		a.appearancePanel(c, style, maxH)
 	})
 	if panel.Dismissed() || !open {

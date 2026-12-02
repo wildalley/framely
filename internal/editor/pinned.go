@@ -88,9 +88,10 @@ func (a *App) pinCapsule(c *ui.Context, ww float32) {
 	t := c.Theme()
 	ui.Row(c.Key("pin-capsule")).Role(ui.RoleToolbar).FocusGroup(ui.Horizontal).Label("钉图操作").
 		Absolute().Bottom(8).Left(0).Right(0).Margin(0, 0).Justify(ui.Center).PassThrough().Children(func() {
-		ui.Row(c.Key("pin-capsule-body")).Height(36).Padding(2).Gap(2).Radius(18).AlignItems(ui.Center).
-			Background(t.Background.Alpha(.94)).Border(1, t.Border).Shadow(0, 4, 14, 0, ui.RGBA(0, 0, 0, .18)).
-			Children(func() {
+		body := ui.Row(c.Key("pin-capsule-body")).Height(36).Padding(2).Gap(2).Radius(18).AlignItems(ui.Center).
+			Shadow(0, 4, 14, 0, ui.RGBA(0, 0, 0, .18))
+		brand.ApplyGlass(body, 0.12, t.Background.Alpha(.94), t.Border)
+		body.Children(func() {
 				if iconButton(c, "pin-edit", iconPen, "编辑（双击图片）", false).Radius(16).Clicked() {
 					a.TogglePin()
 				}

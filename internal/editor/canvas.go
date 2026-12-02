@@ -129,7 +129,8 @@ func (a *App) stageInput(ev ui.InputEvent, maxPanX, maxPanY float64) bool {
 	canPan := maxPanX > 0.5 || maxPanY > 0.5
 	switch ev.Kind {
 	case ui.InputPointerDown:
-		if canPan && (ev.Button == 1 || (ev.Button == 0 && a.tool == doc.ToolSelect && !a.cropping)) {
+		dragPan := a.userZoomed || maxPanX > 0.5 || math.Abs(a.panX) >= 0.5 || math.Abs(a.panY) >= 0.5
+		if canPan && (ev.Button == 1 || (dragPan && ev.Button == 0 && a.tool == doc.ToolSelect && !a.cropping)) {
 			a.panning = true
 			a.panButton = ev.Button
 			a.panStartX, a.panStartY = ev.X, ev.Y
@@ -427,10 +428,12 @@ func (a *App) canvas(c *ui.Context, zoom float64) ui.Element {
 		Strokes:     &a.strokes,
 	}
 	box := ui.Box(c.Key("canvas")).Label("图片画布").Size(w, h).Cursor(a.hoverCursor).ContextMenu(a.contextMenu)
-	if c.Theme().Dark {
-		box.Border(1, ui.RGBA(255, 255, 255, .08)).Shadow(0, 10, 32, 0, ui.RGBA(0, 0, 0, .44))
-	} else {
-		box.Border(1, ui.RGBA(0, 0, 0, .07)).Shadow(0, 8, 26, 0, ui.RGBA(0, 0, 0, .12))
+	if !brand.Glass() {
+		if c.Theme().Dark {
+			box.Shadow(0, 10, 32, 0, ui.RGBA(0, 0, 0, .44))
+		} else {
+			box.Shadow(0, 8, 26, 0, ui.RGBA(0, 0, 0, .12))
+		}
 	}
 	if a.drag != nil {
 		if a.drag.kind == dragResize {
@@ -439,7 +442,7 @@ func (a *App) canvas(c *ui.Context, zoom float64) ui.Element {
 			box.Cursor(ui.CursorMove)
 		}
 	}
-	if a.tool == doc.ToolSelect && a.drag == nil && !a.cropping && !a.canPan() {
+	if a.tool == doc.ToolSelect && a.drag == nil && !a.cropping && (!a.canPan() || (!a.userZoomed && math.Abs(a.panX) < 0.5 && math.Abs(a.panY) < 0.5)) {
 		box.DragWindow()
 	}
 	box.HandleInput(func(ev ui.InputEvent) bool { return a.canvasInput(ev, zoom) })
