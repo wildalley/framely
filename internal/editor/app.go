@@ -110,14 +110,14 @@ type App struct {
 	selection *ScreenSelection
 	layout    layoutKey
 
-	OnClosed    func()
-	OnPinState  func()
-	OnPaste     func()
-	OnCapture   func()
-	OnScroll    func()
-	OnRecord    func()
-	OnGIF       func()
-	OnSettings  func()
+	OnClosed        func()
+	OnPinState      func()
+	OnPaste         func()
+	OnCapture       func()
+	OnScroll        func()
+	OnRecord        func()
+	OnGIF           func()
+	OnSettings      func()
 	OnOCRResult     func(ocr.Result)
 	OnOCRStart      func(context.CancelFunc) (func(ocr.Progress), func(ocr.Result, error))
 	OnOCRTableStart func(context.CancelFunc) (func(ocr.Progress), func(ocr.Result, error))

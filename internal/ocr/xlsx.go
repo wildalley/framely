@@ -356,10 +356,11 @@ const xlsxWorkbookRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?
 	`</Relationships>`
 
 // Styles:
-//   0: regular text cell (wrap, vertical center, thin border)
-//   1: header cell (bold, soft grey fill, wrap, vertical center, thin border)
-//   2: numeric cell (right-aligned, vertical center, thin border)
-//   3: percentage cell (right-aligned, vertical center, thin border, 0.##%)
+//
+//	0: regular text cell (wrap, vertical center, thin border)
+//	1: header cell (bold, soft grey fill, wrap, vertical center, thin border)
+//	2: numeric cell (right-aligned, vertical center, thin border)
+//	3: percentage cell (right-aligned, vertical center, thin border, 0.##%)
 const xlsxStylesXML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
 	`<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
 	`<numFmts count="1"><numFmt numFmtId="164" formatCode="0.##%"/></numFmts>` +

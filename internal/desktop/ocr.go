@@ -32,7 +32,9 @@ func (s *application) recognizePicture(picture editor.Picture) { s.recognize(pic
 func (s *application) translatePicture(picture editor.Picture) { s.recognize(picture, ocrTabTranslate) }
 
 // recognizeTablePicture recognizes the picture's text and opens the table view.
-func (s *application) recognizeTablePicture(picture editor.Picture) { s.recognize(picture, ocrTabTable) }
+func (s *application) recognizeTablePicture(picture editor.Picture) {
+	s.recognize(picture, ocrTabTable)
+}
 
 func (s *application) recognize(picture editor.Picture, startTab int) {
 	defer picture.Close()

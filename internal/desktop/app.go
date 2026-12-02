@@ -389,7 +389,6 @@ func (s *application) Paste() {
 	}, nil)
 }
 
-
 func (s *application) saveSettings(ctx context.Context, next config.Config, done func(error)) {
 	s.applySettings(ctx, next, s.shortcuts.Apply, done)
 }

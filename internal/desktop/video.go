@@ -528,7 +528,6 @@ func (v *videoWindow) recordView(c *ui.Context) {
 	}
 }
 
-
 func (v *videoWindow) command(command string) {
 	if !v.running || v.ending || (v.busy && command != "finish") {
 		return
@@ -592,7 +591,6 @@ func (v *videoWindow) startRecording(reuse bool, token string, selected *editor.
 	v.app.worker(func() { v.runRecording(ctx, request) })
 }
 
-
 // Copy errors before dispatch: worker locals may change before the UI executes.
 func (v *videoWindow) report(err error) {
 	if err == nil {
@@ -630,4 +628,3 @@ func (v *videoWindow) openMediaPath(path string) {
 		v.notice, v.diagnostic, v.errorDetails = "无法打开，请确认文件仍存在，并已安装可用的播放器或文件管理器。", err.Error(), false
 	}
 }
-

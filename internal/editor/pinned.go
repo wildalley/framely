@@ -92,44 +92,44 @@ func (a *App) pinCapsule(c *ui.Context, ww float32) {
 			Shadow(0, 4, 14, 0, ui.RGBA(0, 0, 0, .18))
 		brand.ApplyGlass(body, 0.12, t.Background.Alpha(.94), t.Border)
 		body.Children(func() {
-				if iconButton(c, "pin-edit", iconPen, "编辑（双击图片）", false).Radius(16).Clicked() {
-					a.TogglePin()
+			if iconButton(c, "pin-edit", iconPen, "编辑（双击图片）", false).Radius(16).Clicked() {
+				a.TogglePin()
+			}
+			if iconButton(c, "pin-copy", iconCopy, "复制图片 ("+commandKey()+"+C)", a.busy).Radius(16).Clicked() {
+				a.Copy()
+			}
+			zoom := ui.Button(c.Key("pin-zoom"), fmt.Sprintf("%d%%", int(math.Round(a.displayZoom*100)))).
+				Height(32).Padding(0, 6).Radius(16).FontSize(12).FontFeatures("tnum").
+				Border(0, ui.Transparent).
+				Label("缩放到 100%").Tooltip("滚轮缩放 · " + commandKey() + "/Alt+滚轮调不透明度 · 点击回到 100%")
+			bg := ui.Transparent
+			if zoom.Pressed() {
+				bg = t.SurfacePressed
+			} else if zoom.Hovered() {
+				bg = t.SurfaceHover
+			}
+			if zoom.Background(bg).Clicked() {
+				a.setZoom(1)
+			}
+			if a.pinOpacity < 0.995 && ww >= 210 {
+				op := ui.Button(c.Key("pin-opacity"), fmt.Sprintf("透 %d%%", int(math.Round(a.pinOpacity*100)))).
+					Height(32).Padding(0, 6).Radius(16).FontSize(11).FontFeatures("tnum").
+					TextColor(t.TextMuted).Border(0, ui.Transparent).
+					Label("恢复不透明度").Tooltip("点击恢复 100% 不透明度")
+				obg := ui.Transparent
+				if op.Pressed() {
+					obg = t.SurfacePressed
+				} else if op.Hovered() {
+					obg = t.SurfaceHover
 				}
-				if iconButton(c, "pin-copy", iconCopy, "复制图片 ("+commandKey()+"+C)", a.busy).Radius(16).Clicked() {
-					a.Copy()
+				if op.Background(obg).Clicked() {
+					a.SetPinOpacity(1)
 				}
-				zoom := ui.Button(c.Key("pin-zoom"), fmt.Sprintf("%d%%", int(math.Round(a.displayZoom*100)))).
-					Height(32).Padding(0, 6).Radius(16).FontSize(12).FontFeatures("tnum").
-					Border(0, ui.Transparent).
-					Label("缩放到 100%").Tooltip("滚轮缩放 · " + commandKey() + "/Alt+滚轮调不透明度 · 点击回到 100%")
-				bg := ui.Transparent
-				if zoom.Pressed() {
-					bg = t.SurfacePressed
-				} else if zoom.Hovered() {
-					bg = t.SurfaceHover
-				}
-				if zoom.Background(bg).Clicked() {
-					a.setZoom(1)
-				}
-				if a.pinOpacity < 0.995 && ww >= 210 {
-					op := ui.Button(c.Key("pin-opacity"), fmt.Sprintf("透 %d%%", int(math.Round(a.pinOpacity*100)))).
-						Height(32).Padding(0, 6).Radius(16).FontSize(11).FontFeatures("tnum").
-						TextColor(t.TextMuted).Border(0, ui.Transparent).
-						Label("恢复不透明度").Tooltip("点击恢复 100% 不透明度")
-					obg := ui.Transparent
-					if op.Pressed() {
-						obg = t.SurfacePressed
-					} else if op.Hovered() {
-						obg = t.SurfaceHover
-					}
-					if op.Background(obg).Clicked() {
-						a.SetPinOpacity(1)
-					}
-				}
-				if iconButton(c, "pin-close", iconClose, "关闭图片", false).Radius(16).Clicked() {
-					a.Close()
-				}
-			})
+			}
+			if iconButton(c, "pin-close", iconClose, "关闭图片", false).Radius(16).Clicked() {
+				a.Close()
+			}
+		})
 	})
 }
 
