@@ -152,4 +152,117 @@ func TestSettingsSwitchesBetweenBlueAndGraphiteThemes(t *testing.T) {
 	if v.draft.Theme != config.ThemeBlue || brand.CurrentScheme() != brand.SchemeBlue {
 		t.Fatalf("expected blue theme, got draft=%q active=%q", v.draft.Theme, brand.CurrentScheme())
 	}
+
+	defer brand.SetGlass(false)
+	defer brand.SetAppearance(brand.AppearanceSystem)
+	if err := tt.Click("深色"); err != nil {
+		t.Fatal(err)
+	}
+	if v.draft.Appearance != config.AppearanceDark || brand.CurrentAppearance() != brand.AppearanceDark {
+		t.Fatalf("expected dark appearance, got draft=%q active=%q", v.draft.Appearance, brand.CurrentAppearance())
+	}
+	if err := tt.Click("浅色"); err != nil {
+		t.Fatal(err)
+	}
+	if v.draft.Appearance != config.AppearanceLight || brand.CurrentAppearance() != brand.AppearanceLight {
+		t.Fatalf("expected light appearance, got draft=%q active=%q", v.draft.Appearance, brand.CurrentAppearance())
+	}
+	if err := tt.Click("跟随系统"); err != nil {
+		t.Fatal(err)
+	}
+	if v.draft.Appearance != config.AppearanceSystem || brand.CurrentAppearance() != brand.AppearanceSystem {
+		t.Fatalf("expected system appearance, got draft=%q active=%q", v.draft.Appearance, brand.CurrentAppearance())
+	}
+	if err := tt.Click("液态玻璃质感"); err != nil {
+		t.Fatal(err)
+	}
+	if !v.draft.GlassUI || !brand.Glass() {
+		t.Fatalf("expected glass toggle enabled: draft=%v active=%v", v.draft.GlassUI, brand.Glass())
+	}
+	if err := tt.Click("液态玻璃质感"); err != nil {
+		t.Fatal(err)
+	}
+	if v.draft.GlassUI || brand.Glass() {
+		t.Fatalf("expected glass toggle disabled: draft=%v active=%v", v.draft.GlassUI, brand.Glass())
+	}
+}
+
+func TestGlassUnifiedConsoles(t *testing.T) {
+	defer brand.SetGlass(false)
+	brand.SetGlass(true)
+
+	for _, dark := range []bool{false, true} {
+		// Verify translucent hover / pressed colors in glass mode.
+		checkHover := ui.NewTester(func(c *ui.Context) {
+			panelTheme(c)
+			th := c.Theme()
+			if th.SurfaceHover.A == 255 || th.SurfaceHover.A == 0 {
+				t.Fatalf("dark=%v: expected translucent SurfaceHover in glass mode, got alpha=%d", dark, th.SurfaceHover.A)
+			}
+			if th.SurfacePressed.A == 255 || th.SurfacePressed.A == 0 {
+				t.Fatalf("dark=%v: expected translucent SurfacePressed in glass mode, got alpha=%d", dark, th.SurfacePressed.A)
+			}
+			ui.Box(c).Fill()
+		}, 200, 80)
+		checkHover.SetDark(dark)
+		checkHover.Frame()
+
+		// Settings (wide sidebar + narrow)
+		sv := &settingsWindow{app: &application{ctx: context.Background()}, ctx: context.Background(), draft: config.Config{GlassUI: true}, tab: 1}
+		st := ui.NewTester(sv.view, 740, 600)
+		st.SetDark(dark)
+		st.Frame()
+		if dark {
+			saveShortcutPreview(t, st, "settings-glass-dark")
+		} else {
+			saveShortcutPreview(t, st, "settings-glass-light")
+		}
+
+		// OCR words & table
+		ov := newOCRWindow()
+		ov.setText("品名\t数量\n苹果\t10", false)
+		ov.tab = ocrTabWords
+		ot := ui.NewTester(ov.view, 760, 620)
+		ot.SetDark(dark)
+		ot.Frame()
+		ov.tab = ocrTabTable
+		ot.Frame()
+
+		// Video main, floating control bar, and countdown badge
+		vv := newVideoWindow(&application{ctx: context.Background()}, context.Background(), func() {})
+		vv.running = true
+		vv.countdownLeft = 3
+		vt := ui.NewTester(vv.view, 480, 500)
+		vt.SetDark(dark)
+		vt.Frame()
+		bt := ui.NewTester(vv.barView, recordBarWidth(), recordBarH)
+		bt.SetDark(dark)
+		bt.Frame()
+		ct := ui.NewTester(vv.countdownView, int(countdownBadgeSize), int(countdownBadgeSize))
+		ct.SetDark(dark)
+		ct.Frame()
+
+		// Scroll setup, overlay bar, preview card, and Windows floating console
+		sc := &scrollWindow{
+			app:            &application{ctx: context.Background()},
+			running:        true,
+			canAuto:        true,
+			autoGranted:    true,
+			canUndo:        true,
+			height:         2400,
+			overlayToolbar: ui.Rect{W: 420, H: 52},
+		}
+		sct := ui.NewTester(sc.view, 420, 540)
+		sct.SetDark(dark)
+		sct.Frame()
+		sot := ui.NewTester(sc.overlayView, 420, 52)
+		sot.SetDark(dark)
+		sot.Frame()
+		spt := ui.NewTester(sc.previewOverlayView, 210, 300)
+		spt.SetDark(dark)
+		spt.Frame()
+		sft := ui.NewTester(sc.floatingView, 360, 160)
+		sft.SetDark(dark)
+		sft.Frame()
+	}
 }

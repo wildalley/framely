@@ -131,7 +131,7 @@ func (s *application) openOCR() *ocrWindow {
 	v := newOCRWindow()
 	v.ctx = s.ctx
 	s.operations++
-	v.win = mygo.NewWindow(mygo.WindowOptions{Title: brand.Title("文字识别"), Width: 760, Height: 620, MinWidth: 400, MinHeight: 400, UseContentSize: true, Content: ui.View(v.view)})
+	v.win = mygo.NewWindow(mygo.WindowOptions{Title: brand.Title("文字识别"), Width: 760, Height: 620, MinWidth: 400, MinHeight: 400, UseContentSize: true, Vibrancy: brand.WindowVibrancy(), Content: ui.View(v.view)})
 	v.closeWindow = func() { v.win.Close() }
 	s.ocrWindows = append(s.ocrWindows, v)
 	v.win.OnClosed(func() {
@@ -489,7 +489,12 @@ func (v *ocrWindow) view(c *ui.Context) {
 		}
 	}
 	t := c.Theme()
-	ui.Column(c).Fill().Background(t.Background).Children(func() {
+	if c.Vibrancy() {
+		c.Root().Background(ui.Transparent)
+	}
+	root := ui.Column(c).Fill()
+	brand.ApplyPanelBackdrop(c, root)
+	root.Children(func() {
 		subtitle := "离线识别 · 不上传图片"
 		if v.tab == ocrTabTranslate && v.offline {
 			subtitle = "本机离线翻译 · 不联网"
@@ -499,8 +504,9 @@ func (v *ocrWindow) view(c *ui.Context) {
 			subtitle = "离线表格识别 · 支持导出 Excel / CSV / Markdown"
 		}
 		// Streamlined header with divider.
-		ui.Column(c.Key("ocr-header")).FillWidth().Padding(12, 16, 8).Gap(8).
-			BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
+		hdr := ui.Column(c.Key("ocr-header")).FillWidth().Padding(12, 16, 8).Gap(8)
+		brand.ApplyGlassBar(c, hdr, false, t.Background, t.Border)
+		hdr.Children(func() {
 			panelHeader(c, "提取文字", subtitle, func() {
 				if v.running && ui.Button(c, "取消识别").Clicked() {
 					if v.cancel != nil {
@@ -538,7 +544,7 @@ func (v *ocrWindow) view(c *ui.Context) {
 						v.selection.All(false)
 						v.refreshSelection()
 					}
-					ui.Box(c).Width(1).Height(18).Margin(0, 2).Background(t.Border).Shrink(0)
+					ui.Box(c).Width(1).Height(18).Margin(0, 2).Background(brand.GlassDivider(c)).Shrink(0)
 					charToggle := ui.Toggle(c, &v.characters, "单字").Tooltip("拆成单字，精确选择中文或符号")
 					if v.characters {
 						charToggle.Background(brand.Soft(c)).TextColor(brand.Ink(c)).Border(1, t.Accent)
@@ -556,16 +562,18 @@ func (v *ocrWindow) view(c *ui.Context) {
 					}
 				})
 				if len(v.rows) == 0 {
-					ui.Column(c).Grow(1).FillWidth().Justify(ui.Center).AlignItems(ui.Center).Gap(8).
-						Radius(10).Background(t.Surface).Border(1, t.Border).Children(func() {
+					empty := ui.Column(c).Grow(1).FillWidth().Justify(ui.Center).AlignItems(ui.Center).Gap(8).Radius(12)
+					brand.ApplyGlassCard(c, empty, t.Surface, t.Border)
+					empty.Children(func() {
 						ui.Text(c, "文字会出现在这里").FontSize(15).FontWeight(500)
 						ui.Text(c, "识别完成一部分，即可开始选词").FontSize(12).TextColor(t.TextMuted)
 					})
 				} else {
 					v.sweepFrame(c)
 					v.hitUsed = 0
-					ui.Box(c.Key("ocr-words-frame")).Grow(1).MinHeight(50).FillWidth().Padding(8, 10).
-						Radius(10).Background(t.Surface).Border(1, t.Border).Children(func() {
+					frame := ui.Box(c.Key("ocr-words-frame")).Grow(1).MinHeight(50).FillWidth().Padding(8, 10).Radius(12)
+					brand.ApplyGlassCard(c, frame, t.Surface, t.Border)
+					frame.Children(func() {
 						ui.List(c.Key("ocr-words"), &v.list, len(v.rows), func(row int) {
 							rangeRow := v.rows[row]
 							ui.Row(c).FillWidth().Wrap().Gap(6).Padding(4, 0).FocusGroup(ui.Horizontal | ui.Vertical).Label(fmt.Sprintf("文字块第 %d 组", row+1)).Children(func() {
@@ -581,8 +589,14 @@ func (v *ocrWindow) view(c *ui.Context) {
 									v.hitUsed++
 									if tk.Selected {
 										chip.Background(t.Accent).TextColor(t.AccentText).Border(1, t.Accent)
+									} else if chip.Hovered() {
+										chip.Background(t.SurfaceHover).Border(1, brand.GlassWellBorder(c))
 									} else {
-										chip.Background(t.Background).Border(1, t.Border)
+										chipBg := t.Background
+										if brand.Glass() {
+											chipBg = brand.GlassWell(c)
+										}
+										chip.Background(chipBg).Border(1, brand.GlassWellBorder(c))
 									}
 									chip.Children(func() { ui.Text(c, tk.Text).MaxLines(3) })
 									if chip.Changed() {
@@ -597,7 +611,9 @@ func (v *ocrWindow) view(c *ui.Context) {
 						}).TrackScroll(&v.wordScroll).Fill().HandleInput(func(ev ui.InputEvent) bool { return v.sweepInput(c, ev) })
 					})
 				}
-				ui.Column(c).FillWidth().Padding(8, 12).Gap(3).Radius(8).Background(t.Surface).Border(1, t.Border).Children(func() {
+				previewCard := ui.Column(c).FillWidth().Padding(8, 12).Gap(3).Radius(10)
+				brand.ApplyGlassCard(c, previewCard, t.Surface, t.Border)
+				previewCard.Children(func() {
 					ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, fmt.Sprintf("已选 %d 块", v.selected)).FontSize(12).FontWeight(600)
 						ui.Text(c, "拖动扫选 / Shift 连选").FontSize(11).TextColor(t.TextMuted).MaxLines(1)
@@ -618,8 +634,9 @@ func (v *ocrWindow) view(c *ui.Context) {
 		})
 
 		// Clean sticky footer bar.
-		ui.Row(c.Key("ocr-footer")).FillWidth().Wrap().Padding(10, 16).Gap(8).Justify(ui.End).
-			Background(t.Background).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Children(func() {
+		footer := ui.Row(c.Key("ocr-footer")).FillWidth().Wrap().Padding(10, 16).Gap(8).Justify(ui.End)
+		brand.ApplyGlassBar(c, footer, true, t.Background, t.Border)
+		footer.Children(func() {
 			if v.tab == ocrTabTranslate {
 				if ui.Button(c, "复制原文").Disabled(strings.TrimSpace(v.text) == "").Clicked() {
 					v.copy(c, v.text)
@@ -742,7 +759,8 @@ func (v *ocrWindow) translationView(c *ui.Context) {
 	w, height := c.Size()
 	compactPanes := w < 560 && height < 460
 	pane := func(key, caption, text, empty string) {
-		box := ui.Column(c.Key(key)).MinWidth(0).Padding(10).Gap(6).Radius(8).Background(t.Surface).Border(1, t.Border)
+		box := ui.Column(c.Key(key)).MinWidth(0).Padding(10).Gap(6).Radius(10)
+		brand.ApplyGlassCard(c, box, t.Surface, t.Border)
 		if compactPanes {
 			box.Height(130).Shrink(0).FillWidth()
 		} else {

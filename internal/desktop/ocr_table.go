@@ -141,8 +141,9 @@ func tableColWidths(tbl ocr.Table) []float32 {
 func (v *ocrWindow) tableView(c *ui.Context) {
 	t := c.Theme()
 	if v.table.IsEmpty() {
-		ui.Column(c).Grow(1).FillWidth().Justify(ui.Center).AlignItems(ui.Center).Gap(8).
-			Radius(10).Background(t.Surface).Border(1, t.Border).Children(func() {
+		empty := ui.Column(c).Grow(1).FillWidth().Justify(ui.Center).AlignItems(ui.Center).Gap(8).Radius(12)
+		brand.ApplyGlassCard(c, empty, t.Surface, t.Border)
+		empty.Children(func() {
 			title := "识别出文字后会自动整理为表格"
 			sub := "支持有框线与无框线表格，可导出为 Excel (.xlsx) / CSV 或直接粘贴"
 			if v.running {
@@ -157,7 +158,7 @@ func (v *ocrWindow) tableView(c *ui.Context) {
 	// Top compact toolbar.
 	ui.Row(c.Key("table-toolbar")).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
 		summary := fmt.Sprintf("%d 行 × %d 列 · %s", v.table.NumRows(), v.table.NumCols(), tableSourceLabel(v.table.Source))
-		ui.Box(c).Padding(4, 10).Radius(6).Background(t.Surface).Border(1, t.Border).Children(func() {
+		ui.Box(c).Padding(4, 10).Radius(6).Background(brand.GlassWell(c)).Border(1, brand.GlassWellBorder(c)).Children(func() {
 			ui.Text(c, summary).FontSize(11).FontWeight(600).TextColor(t.Text)
 		})
 		headerToggle := ui.Toggle(c.Key("table-header-toggle"), &v.tableHeader, "首行表头").
@@ -189,8 +190,9 @@ func (v *ocrWindow) tableView(c *ui.Context) {
 		v.tableEditCol >= 0 && v.tableEditCol < v.table.NumCols() {
 		cell := &v.table.Rows[v.tableEditRow][v.tableEditCol]
 		coord := fmt.Sprintf("%s%d", ocr.ExcelColName(v.tableEditCol), v.tableEditRow+1)
-		ui.Row(c.Key("table-formula-bar")).FillWidth().Padding(6, 10).Gap(6).AlignItems(ui.Center).
-			Radius(8).Background(t.Surface).Border(1, t.Accent).Children(func() {
+		fbar := ui.Row(c.Key("table-formula-bar")).FillWidth().Padding(6, 10).Gap(6).AlignItems(ui.Center).Radius(10)
+		brand.ApplyGlassCard(c, fbar, t.Surface, t.Accent)
+		fbar.Border(1, t.Accent).Children(func() {
 			ui.Box(c).MinWidth(38).Padding(3, 8).Radius(5).Background(brand.Soft(c)).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, coord).FontSize(11).FontWeight(700).TextColor(brand.Ink(c))
 			})
@@ -223,8 +225,9 @@ func (v *ocrWindow) tableView(c *ui.Context) {
 		totalW += w
 	}
 
-	ui.Box(c.Key("ocr-table-frame")).Grow(1).MinHeight(80).FillWidth().
-		Radius(10).Background(t.Surface).Border(1, t.Border).Clip().Children(func() {
+	tableFrame := ui.Box(c.Key("ocr-table-frame")).Grow(1).MinHeight(80).FillWidth().Radius(12).Clip()
+	brand.ApplyGlassCard(c, tableFrame, t.Surface, t.Border)
+	tableFrame.Children(func() {
 		ui.ScrollBoth(c.Key("ocr-table-scroll")).Fill().Children(func() {
 			ui.Column(c.Key("ocr-table-grid")).Width(totalW).Shrink(0).Children(func() {
 				// Column letters header (A, B, C...)

@@ -100,8 +100,8 @@ func (v *videoWindow) microphoneButton(c *ui.Context) {
 	if v.micError {
 		label = "麦克风故障"
 	}
-	button := ui.Button(c, label).Size(76, 36).Padding(0).Shrink(0).
-		Checked(v.micOn).Disabled(!v.running || v.ending || v.micPending || v.busy)
+	button := brand.GlassButton(c, ui.Button(c, label).Size(76, 36).Padding(0).Shrink(0).
+		Checked(v.micOn).Disabled(!v.running || v.ending || v.micPending || v.busy))
 	if button.Clicked() {
 		command := "mic-on"
 		if v.micOn {
@@ -120,8 +120,9 @@ func (v *videoWindow) barView(c *ui.Context) {
 	panelTheme(c)
 	c.Root().Background(ui.Transparent)
 	t := c.Theme()
-	ui.Row(c).Fill().Padding(8).Gap(6).AlignItems(ui.Center).Background(t.Background).
-		Border(1, t.Border).Radius(12).Children(func() {
+	bar := ui.Row(c).Fill().Padding(8).Gap(6).AlignItems(ui.Center).Radius(12)
+	brand.ApplyFloatingGlass(c, bar, 0.12, t.Background, t.Border)
+	bar.Children(func() {
 		state, dot := "录制中", brand.Signal
 		if v.paused {
 			state, dot = "已暂停", t.TextMuted
@@ -138,7 +139,7 @@ func (v *videoWindow) barView(c *ui.Context) {
 				ui.Text(c, clock(v.status.ElapsedMS)).FontFeatures("tnum").FontSize(16).FontWeight(600).SingleLine()
 			})
 		})
-		ui.Box(c).Size(1, 24).Background(t.Border).Shrink(0)
+		ui.Box(c).Size(1, 24).Background(brand.GlassDivider(c)).Shrink(0)
 		if capture.RecordingAudioSupported() {
 			v.microphoneButton(c.Key("bar-microphone"))
 		}
@@ -146,16 +147,19 @@ func (v *videoWindow) barView(c *ui.Context) {
 		if v.paused {
 			pause, icon = "继续", recordResumeIcon
 		}
+		pauseDisabled := !v.running || v.busy || v.ending
 		button := ui.Button(c.Key("bar-pause"), "").Size(72, 36).Padding(0).Gap(5).Radius(8).Shrink(0).
 			Border(0, ui.Transparent).Label(pause).
-			Disabled(!v.running || v.busy || v.ending)
-		background := t.Surface
-		if button.Pressed() {
-			background = t.SurfacePressed
-		} else if button.Hovered() {
-			background = t.SurfaceHover
+			Disabled(pauseDisabled)
+		background := brand.GlassWell(c)
+		if !pauseDisabled {
+			if button.Pressed() {
+				background = t.SurfacePressed
+			} else if button.Hovered() {
+				background = t.SurfaceHover
+			}
 		}
-		button.Background(background).Children(func() {
+		button.Background(background).Border(1, brand.GlassWellBorder(c)).Children(func() {
 			ui.Icon(c, icon).Size(16, 16).AccessHidden(true)
 			ui.Text(c, pause).FontSize(13).SingleLine()
 		})

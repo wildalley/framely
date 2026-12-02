@@ -63,20 +63,20 @@ func (s *application) showSettings(notice string) {
 	v := &settingsWindow{app: s, ctx: ctx, cancel: cancel, draft: s.cfg, autostart: mygo.App.OpenAtLogin(),
 		access: capture.AccessUnsupported, notice: notice}
 	v.draft.Theme = config.NormalizeTheme(v.draft.Theme)
+	v.draft.Appearance = config.NormalizeAppearance(v.draft.Appearance)
 	v.win = mygo.NewWindow(mygo.WindowOptions{
 		Title: brand.Title("设置"), Width: 740, Height: 600, MinWidth: 420, MinHeight: 380,
-		UseContentSize: true, DisableMaximize: true, DisableFullScreen: true, Content: ui.View(v.view),
+		UseContentSize: true, DisableMaximize: true, DisableFullScreen: true,
+		Vibrancy: brand.WindowVibrancy(), Content: ui.View(v.view),
 	})
 	s.settings = v
 	v.win.OnClosed(func() {
 		v.cancel()
 		v.recording = false
 		brand.SetScheme(brand.NormalizeScheme(s.cfg.Theme))
-		for _, img := range s.images {
-			if w := img.Window(); w != nil {
-				w.Invalidate()
-			}
-		}
+		brand.SetAppearance(brand.NormalizeAppearance(s.cfg.Appearance))
+		brand.SetGlass(s.cfg.GlassUI)
+		s.syncAppearanceWindows()
 		if s.settings == v {
 			s.settings = nil
 		}
@@ -113,16 +113,24 @@ func (v *settingsWindow) setThemePreview(theme string) {
 	v.draft.Theme = theme
 	brand.SetScheme(brand.NormalizeScheme(theme))
 	if v.app != nil {
-		for _, img := range v.app.images {
-			if w := img.Window(); w != nil {
-				w.Invalidate()
-			}
-		}
-		for _, w := range v.app.ocrWindows {
-			if w.win != nil {
-				w.win.Invalidate()
-			}
-		}
+		v.app.syncAppearanceWindows()
+	}
+}
+
+func (v *settingsWindow) setAppearancePreview(mode string) {
+	mode = config.NormalizeAppearance(mode)
+	v.draft.Appearance = mode
+	brand.SetAppearance(brand.NormalizeAppearance(mode))
+	if v.app != nil {
+		v.app.syncAppearanceWindows()
+	}
+}
+
+func (v *settingsWindow) setGlassPreview(on bool) {
+	v.draft.GlassUI = on
+	brand.SetGlass(on)
+	if v.app != nil {
+		v.app.syncAppearanceWindows()
 	}
 }
 
@@ -134,9 +142,13 @@ func (v *settingsWindow) themeCard(c *ui.Context, key, id, title, desc string, s
 	if active {
 		card.Background(brand.Soft(c)).Border(1.5, t.Accent)
 	} else if card.Hovered() {
-		card.Background(t.SurfaceHover).Border(1, t.Border)
+		card.Background(t.SurfaceHover).Border(1, brand.GlassWellBorder(c))
 	} else {
-		card.Background(t.Background).Border(1, t.Border)
+		bg := t.Background
+		if brand.Glass() {
+			bg = brand.GlassWell(c)
+		}
+		card.Background(bg).Border(1, brand.GlassWellBorder(c))
 	}
 	card.Children(func() {
 		ui.Column(c).FillWidth().Gap(6).Children(func() {
@@ -161,9 +173,10 @@ func (v *settingsWindow) themeCard(c *ui.Context, key, id, title, desc string, s
 
 func (v *settingsWindow) sidebar(c *ui.Context) {
 	t := c.Theme()
-	ui.Column(c.Key("settings-sidebar")).Width(172).FillHeight().Shrink(0).
-		Padding(14, 10).Gap(12).Background(t.Surface).
-		BorderWidth(0, 1, 0, 0).BorderColor(t.Border).Children(func() {
+	side := ui.Column(c.Key("settings-sidebar")).Width(172).FillHeight().Shrink(0).
+		Padding(14, 10).Gap(12)
+	brand.ApplySidebarGlass(c, side, t.Surface, t.Border)
+	side.Children(func() {
 		ui.Row(c).Padding(4, 6).Gap(8).AlignItems(ui.Center).Children(func() {
 			brandMark(c, 26)
 			ui.Column(c).Gap(1).MinWidth(0).Children(func() {
@@ -204,6 +217,9 @@ func (v *settingsWindow) sidebar(c *ui.Context) {
 
 func (v *settingsWindow) view(c *ui.Context) {
 	panelTheme(c)
+	if c.Vibrancy() {
+		c.Root().Background(ui.Transparent)
+	}
 	if v.validationAttempted {
 		v.updateFieldErrors()
 	}
@@ -217,9 +233,11 @@ func (v *settingsWindow) view(c *ui.Context) {
 	useSidebar := width >= 540
 
 	contentPane := func() {
-		ui.Column(c.Key("settings-main")).Grow(1).FillHeight().MinWidth(0).Background(t.Background).Children(func() {
+		ui.Column(c.Key("settings-main")).Grow(1).FillHeight().MinWidth(0).Background(ui.Transparent).Children(func() {
 			if !useSidebar {
-				ui.Column(c).FillWidth().Padding(12, 14, 8).Gap(10).BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
+				hdr := ui.Column(c).FillWidth().Padding(12, 14, 8).Gap(10)
+				brand.ApplyGlassBar(c, hdr, false, t.Background, t.Border)
+				hdr.Children(func() {
 					panelHeader(c, "设置", brand.Name+" "+brand.ChineseName+" "+Version, nil)
 					previousTab := v.tab
 					ui.Tabs(c, &v.tab, settingsNavItems...)
@@ -325,7 +343,7 @@ func (v *settingsWindow) view(c *ui.Context) {
 								ui.Text(c, "登录后在托盘待命，改动立即生效。").FontSize(11).TextColor(t.TextMuted)
 							})
 						})
-						ui.Box(c).FillWidth().Height(1).Background(t.Border)
+						ui.Box(c).FillWidth().Height(1).Background(brand.GlassDivider(c))
 						ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 							ui.Switch(c.Key("close-after-copy"), &v.draft.HideAfterCopy).Label("复制后关闭图片").Disabled(v.saving)
 							ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
@@ -336,8 +354,25 @@ func (v *settingsWindow) view(c *ui.Context) {
 					})
 					settingCard(c, func() {
 						ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, "界面配色").FontWeight(600)
+							ui.Text(c, "外观模式").FontWeight(600)
 							ui.Text(c, "点选即时预览").FontSize(11).TextColor(t.TextMuted)
+						})
+						appearanceModes := []string{config.AppearanceSystem, config.AppearanceLight, config.AppearanceDark}
+						modeIdx := 0
+						switch config.NormalizeAppearance(v.draft.Appearance) {
+						case config.AppearanceLight:
+							modeIdx = 1
+						case config.AppearanceDark:
+							modeIdx = 2
+						}
+						if ui.Segmented(c.Key("appearance-mode"), &modeIdx, "跟随系统", "浅色", "深色").
+							FillEqually().Label("外观模式").Disabled(v.saving).Changed() {
+							v.setAppearancePreview(appearanceModes[modeIdx])
+						}
+						ui.Box(c).FillWidth().Height(1).Background(brand.GlassDivider(c))
+						ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, "界面配色").FontWeight(600)
+							ui.Text(c, "浅/深色自动适配").FontSize(11).TextColor(t.TextMuted)
 						})
 						blueSwatches := [3]ui.Color{ui.Hex("#FFFFFF"), ui.Hex("#F4F4F6"), ui.Hex("#2563EB")}
 						graphiteSwatches := [3]ui.Color{ui.Hex("#FFFFFF"), ui.Hex("#F5F5F5"), ui.Hex("#18181B")}
@@ -348,6 +383,16 @@ func (v *settingsWindow) view(c *ui.Context) {
 						ui.Row(c.Key("theme-picker")).FillWidth().Wrap().Gap(8).Children(func() {
 							v.themeCard(c, "theme-blue", config.ThemeBlue, "原生系统蓝", "中性灰白底 + 克制系统蓝", blueSwatches)
 							v.themeCard(c, "theme-graphite", config.ThemeGraphite, "极致石墨灰", "无彩色黑白高对比工具风", graphiteSwatches)
+						})
+						ui.Box(c).FillWidth().Height(1).Background(brand.GlassDivider(c))
+						ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+							if ui.Switch(c.Key("glass-ui"), &v.draft.GlassUI).Label("液态玻璃质感").Disabled(v.saving).Changed() {
+								v.setGlassPreview(v.draft.GlassUI)
+							}
+							ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+								ui.Text(c, "液态玻璃质感（MyGo Glass）").FontWeight(500)
+								ui.Text(c, "编辑器工具栏、样式弹窗、选区操作条、钉图胶囊与录屏控制条使用液态玻璃效果；macOS / Windows 11 同步启用原生窗口毛玻璃。").FontSize(11).TextColor(t.TextMuted).MaxLines(2)
+							})
 						})
 					})
 					settingCard(c, func() {
@@ -483,8 +528,9 @@ func (v *settingsWindow) view(c *ui.Context) {
 			})
 
 			// Clean sticky footer bar.
-			ui.Row(c.Key("settings-footer")).FillWidth().Padding(10, 16).Gap(10).AlignItems(ui.Center).
-				Background(t.Background).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Children(func() {
+			footer := ui.Row(c.Key("settings-footer")).FillWidth().Padding(10, 16).Gap(10).AlignItems(ui.Center)
+			brand.ApplyGlassBar(c, footer, true, t.Background, t.Border)
+			footer.Children(func() {
 				if v.notice != "" {
 					ui.Text(c, v.notice).FontSize(12).TextColor(t.TextMuted).MaxLines(2).Grow(1).MinWidth(0).Tooltip(v.notice).Selectable()
 				} else {
@@ -507,12 +553,16 @@ func (v *settingsWindow) view(c *ui.Context) {
 	}
 
 	if useSidebar {
-		ui.Row(c).Fill().Background(t.Background).Children(func() {
+		root := ui.Row(c).Fill()
+		brand.ApplyPanelBackdrop(c, root)
+		root.Children(func() {
 			v.sidebar(c)
 			contentPane()
 		})
 	} else {
-		ui.Column(c).Fill().Background(t.Background).Children(contentPane)
+		root := ui.Column(c).Fill()
+		brand.ApplyPanelBackdrop(c, root)
+		root.Children(contentPane)
 	}
 }
 

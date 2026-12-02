@@ -137,15 +137,16 @@ func (v *scrollWindow) previewOverlayView(c *ui.Context) {
 	}
 	t := c.Theme()
 	dot := v.overlayStatusDot(t)
-	ui.Column(c).Fill().Padding(10).Gap(8).Background(t.Background).
-		Border(1, t.Border).Radius(12).Children(func() {
+	card := ui.Column(c).Fill().Padding(10).Gap(8).Radius(12)
+	brand.ApplyFloatingGlass(c, card, 0.12, t.Background, t.Border)
+	card.Children(func() {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Size(6, 6).Radius(3).Background(dot).Shrink(0)
 			ui.Text(c, "实时预览").FontSize(12).FontWeight(600).Grow(1).SingleLine()
 			ui.Text(c, fmt.Sprintf("%d px", v.height)).FontFeatures("tnum").FontSize(11).TextColor(t.TextMuted).SingleLine()
 		})
 		ui.Box(c.Key("scroll-live-preview")).Grow(1).MinHeight(0).FillWidth().
-			Radius(8).Clip().Background(t.Surface).Border(1, t.Border).
+			Radius(8).Clip().Background(brand.GlassWell(c)).Border(1, brand.GlassWellBorder(c)).
 			Draw(func(p *ui.Painter, r ui.Rect) {
 				if v.preview != nil {
 					inner := ui.Rect{X: r.X + 4, Y: r.Y + 4, W: max(0, r.W-8), H: max(0, r.H-8)}
@@ -189,8 +190,9 @@ func (v *scrollWindow) overlayView(c *ui.Context) {
 	t := c.Theme()
 	dot := v.overlayStatusDot(t)
 	if v.overlayToolbar.W >= 400 && v.overlayToolbar.H <= 60 {
-		ui.Row(c).Fill().Padding(8, 10).Gap(6).AlignItems(ui.Center).Background(t.Background).
-			Border(1, t.Border).Radius(12).Children(func() {
+		bar := ui.Row(c).Fill().Padding(8, 10).Gap(6).AlignItems(ui.Center).Radius(12)
+		brand.ApplyFloatingGlass(c, bar, 0.12, t.Background, t.Border)
+		bar.Children(func() {
 			mode := "手动"
 			if v.automatic {
 				mode = "自动"
@@ -209,7 +211,7 @@ func (v *scrollWindow) overlayView(c *ui.Context) {
 			ui.Row(c).Grow(1).MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
 				if v.previewOverlay == nil && v.preview != nil {
 					ui.Box(c.Key("bar-mini-preview")).Size(28, 32).Radius(6).Clip().
-						Background(t.Surface).Border(1, t.Border).Shrink(0).
+						Background(brand.GlassWell(c)).Border(1, brand.GlassWellBorder(c)).Shrink(0).
 						Draw(func(p *ui.Painter, r ui.Rect) {
 							if v.preview != nil {
 								v.drawPreview(p, ui.Rect{X: r.X + 2, Y: r.Y + 2, W: max(0, r.W-4), H: max(0, r.H-4)})
@@ -219,13 +221,14 @@ func (v *scrollWindow) overlayView(c *ui.Context) {
 				ui.Box(c).Size(6, 6).Radius(3).Background(dot).Shrink(0)
 				v.modeControl(c, label)
 			})
-			ui.Box(c).Size(1, 22).Background(t.Border).Shrink(0)
+			ui.Box(c).Size(1, 22).Background(brand.GlassDivider(c)).Shrink(0)
 			v.overlayActions(c)
 		})
 		return
 	}
-	ui.Column(c).Fill().Padding(10).Gap(6).Background(t.Background).
-		Border(1, t.Border).Radius(12).Children(func() {
+	card := ui.Column(c).Fill().Padding(10).Gap(6).Radius(12)
+	brand.ApplyFloatingGlass(c, card, 0.12, t.Background, t.Border)
+	card.Children(func() {
 		ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Size(6, 6).Radius(3).Background(dot).Shrink(0)
 			ui.Text(c, fmt.Sprintf("长截图 · %d px", v.height)).FontWeight(600)
@@ -246,7 +249,7 @@ func (v *scrollWindow) overlayView(c *ui.Context) {
 		ui.Row(c).Grow(1).MinHeight(0).Gap(8).AlignItems(ui.Center).Children(func() {
 			if v.previewOverlay == nil && v.preview != nil {
 				ui.Box(c.Key("card-mini-preview")).Size(44, 44).Radius(6).Clip().
-					Background(t.Surface).Border(1, t.Border).Shrink(0).
+					Background(brand.GlassWell(c)).Border(1, brand.GlassWellBorder(c)).Shrink(0).
 					Draw(func(p *ui.Painter, r ui.Rect) {
 						if v.preview != nil {
 							v.drawPreview(p, ui.Rect{X: r.X + 2, Y: r.Y + 2, W: max(0, r.W-4), H: max(0, r.H-4)})
@@ -262,19 +265,19 @@ func (v *scrollWindow) overlayView(c *ui.Context) {
 }
 
 func (v *scrollWindow) overlayActions(c *ui.Context) {
-	if ui.Button(c, "取消").Height(32).Padding(0, 10).Radius(8).Disabled(v.ending).Clicked() {
+	if brand.GlassButton(c, ui.Button(c, "取消").Height(32).Padding(0, 10).Radius(8).Disabled(v.ending)).Clicked() {
 		v.win.Close()
 	}
-	if ui.Button(c, "撤回").Height(32).Padding(0, 10).Radius(8).Disabled(!v.canUndo || v.ending).Clicked() {
+	if brand.GlassButton(c, ui.Button(c, "撤回").Height(32).Padding(0, 10).Radius(8).Disabled(!v.canUndo || v.ending)).Clicked() {
 		v.paused = true
 		v.invalidateOverlays()
 		v.send("undo")
 	}
 	if v.paused {
-		if ui.Button(c, "继续").Height(32).Padding(0, 10).Radius(8).Disabled(v.ending || v.sourceEnded).Clicked() {
+		if brand.GlassButton(c, ui.Button(c, "继续").Height(32).Padding(0, 10).Radius(8).Disabled(v.ending || v.sourceEnded)).Clicked() {
 			v.resume()
 		}
-	} else if ui.Button(c, "暂停").Height(32).Padding(0, 10).Radius(8).Disabled(v.ending).Clicked() {
+	} else if brand.GlassButton(c, ui.Button(c, "暂停").Height(32).Padding(0, 10).Radius(8).Disabled(v.ending)).Clicked() {
 		v.paused = true
 		v.invalidateOverlays()
 		v.send("pause")

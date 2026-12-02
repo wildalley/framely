@@ -152,6 +152,9 @@ func (s *application) dispatch(fn func()) {
 func (s *application) ready(launch Launch) {
 	cfg, repaired := config.Load()
 	brand.SetScheme(brand.NormalizeScheme(cfg.Theme))
+	brand.SetAppearance(brand.NormalizeAppearance(cfg.Appearance))
+	brand.SetGlass(cfg.GlassUI)
+	mygo.Theme.SetSource(brand.ThemeSource())
 	s.cfg, s.readyDone = cfg, true
 	s.recordingSetup = loadRecordingSetup()
 	s.shortcutDescription = "注册中…"
@@ -418,25 +421,49 @@ func (s *application) applySettings(ctx context.Context, next config.Config, app
 func (s *application) setConfig(next config.Config) {
 	s.cfg = next
 	brand.SetScheme(brand.NormalizeScheme(next.Theme))
+	brand.SetAppearance(brand.NormalizeAppearance(next.Appearance))
+	brand.SetGlass(next.GlassUI)
+	s.syncAppearanceWindows()
 	for _, image := range s.images {
 		image.SetConfig(next)
 	}
 	for _, window := range s.ocrWindows {
 		window.setTranslationConfig(next)
+	}
+}
+
+func (s *application) syncAppearanceWindows() {
+	if s.readyDone {
+		mygo.Theme.SetSource(brand.ThemeSource())
+	}
+	vib := brand.WindowVibrancy()
+	for _, image := range s.images {
+		if w := image.Window(); w != nil {
+			w.SetVibrancy(vib)
+			w.Invalidate()
+		}
+	}
+	for _, window := range s.ocrWindows {
 		if window.win != nil {
+			window.win.SetVibrancy(vib)
 			window.win.Invalidate()
 		}
 	}
 	if s.video != nil {
+		if s.video.win != nil {
+			s.video.win.SetVibrancy(vib)
+		}
 		s.video.invalidate()
 	}
 	if s.scroll != nil {
 		s.scroll.invalidateOverlays()
 		if s.scroll.win != nil {
+			s.scroll.win.SetVibrancy(vib)
 			s.scroll.win.Invalidate()
 		}
 	}
 	if s.settings != nil && s.settings.win != nil {
+		s.settings.win.SetVibrancy(vib)
 		s.settings.win.Invalidate()
 	}
 }

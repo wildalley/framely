@@ -23,7 +23,9 @@ func (v *videoWindow) gifView(c *ui.Context) {
 	muted := c.Theme().TextMuted
 	ui.Column(c).Gap(5).Children(func() {
 		ui.Text(c, "视频").FontSize(12)
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(8, 10).Radius(8).Background(c.Theme().Surface).Border(1, c.Theme().Border).Children(func() {
+		srcCard := ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(8, 10).Radius(10)
+		brand.ApplyGlassCard(c, srcCard, c.Theme().Surface, c.Theme().Border)
+		srcCard.Children(func() {
 			name := "尚未选择视频"
 			if v.gifSource != "" {
 				name = filepath.Base(v.gifSource)
@@ -82,7 +84,9 @@ func (v *videoWindow) gifView(c *ui.Context) {
 		ui.Text(c, fmt.Sprintf("正在导出 %d%%", int(v.gifProgress*100))).FontSize(12).TextColor(muted)
 	}
 	if v.gifResult != "" && !v.exporting {
-		ui.Column(c).FillWidth().Padding(10, 12).Gap(8).Radius(8).Background(c.Theme().Surface).Border(1, c.Theme().Border).Children(func() {
+		resCard := ui.Column(c).FillWidth().Padding(10, 12).Gap(8).Radius(10)
+		brand.ApplyGlassCard(c, resCard, c.Theme().Surface, c.Theme().Border)
+		resCard.Children(func() {
 			ui.Text(c, "GIF 已保存").FontWeight(600)
 			ui.Text(c, v.gifResult).FontSize(12).Selectable()
 			ui.Row(c).Gap(8).Children(func() {

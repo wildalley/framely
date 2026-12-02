@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/wildalley/framely/internal/brand"
 	"github.com/wildalley/framely/internal/shortcutkey"
 )
 
@@ -143,14 +144,18 @@ func keyAppearance(key, platform string) shortcutKey {
 func keycap(c *ui.Context, key shortcutKey) {
 	t := c.Theme()
 	bg := t.Background
-	if t.Dark {
+	border := t.Border
+	if brand.Glass() {
+		bg = brand.GlassWell(c)
+		border = brand.GlassWellBorder(c)
+	} else if t.Dark {
 		bg = t.SurfaceHover
 	}
 	ui.Text(c, key.text).Label(key.name).Tooltip(key.name).
 		Font("monospace").FontSize(12).FontWeight(500).TextColor(t.Text).
 		MinWidth(26).MinHeight(24).Padding(3, 7).TextAlign(ui.Center).
 		Radius(5).Background(bg).
-		Border(1, t.Border).Shadow(0, 1, 0, 0, t.Text.Alpha(.14)).Shrink(0)
+		Border(1, border).Shadow(0, 1, 0, 0, t.Text.Alpha(.14)).Shrink(0)
 }
 
 func shortcutCaps(c *ui.Context, description string) {

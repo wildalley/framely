@@ -22,7 +22,7 @@ func panelTheme(c *ui.Context) {
 // brandMark is a clean neutral tile containing the product glyph.
 func brandMark(c *ui.Context, size float32) {
 	ui.Box(c).Size(size, size).Radius(size*.26).Shrink(0).Center().
-		Background(c.Theme().Surface).Border(1, c.Theme().Border).
+		Background(brand.GlassWell(c)).Border(1, brand.GlassWellBorder(c)).
 		Children(func() {
 			ui.Icon(c, markIcon).Size(size*.6, size*.6).TextColor(brand.Accent(c.Theme().Dark))
 		})
@@ -45,11 +45,13 @@ func panelHeader(c *ui.Context, title, subtitle string, trailing func()) {
 	})
 }
 
-// settingCard wraps a group of related controls in a clean surface container.
+// settingCard wraps a group of related controls in a clean surface container,
+// switching to a subtle frosted glass card when GlassUI is enabled.
 func settingCard(c *ui.Context, children func()) {
 	t := c.Theme()
-	ui.Column(c).FillWidth().Padding(12, 14).Gap(8).Radius(10).
-		Background(t.Surface).Border(1, t.Border).Children(children)
+	card := ui.Column(c).FillWidth().Padding(12, 14).Gap(8).Radius(12)
+	brand.ApplyGlassCard(c, card, t.Surface, t.Border)
+	card.Children(children)
 }
 
 // sectionHeading renders a crisp section title and optional description.

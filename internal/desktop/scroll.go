@@ -88,7 +88,7 @@ func (s *application) showScrollForSelection(selection *editor.ScreenSelection) 
 	s.scroll = v
 	s.captureBusy = true
 	s.operations++
-	v.win = mygo.NewWindow(mygo.WindowOptions{Title: brand.Title("长截图"), Width: 620, Height: 620, MinWidth: 380, MinHeight: 140, UseContentSize: true, AlwaysOnTop: true, Hidden: true, Content: ui.View(v.view)})
+	v.win = mygo.NewWindow(mygo.WindowOptions{Title: brand.Title("长截图"), Width: 620, Height: 620, MinWidth: 380, MinHeight: 140, UseContentSize: true, AlwaysOnTop: true, Hidden: true, Vibrancy: brand.WindowVibrancy(), Content: ui.View(v.view)})
 	v.floating = capture.ExcludeWindow(v.win.NativeHandle())
 	if runtime.GOOS == "windows" {
 		v.win.Hide()
@@ -269,9 +269,15 @@ func (v *scrollWindow) view(c *ui.Context) {
 		return
 	}
 	t := c.Theme()
-	ui.Column(c).Fill().Background(t.Background).Children(func() {
-		ui.Column(c.Key("scroll-header")).FillWidth().Padding(14, 16, 10).
-			BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
+	if c.Vibrancy() {
+		c.Root().Background(ui.Transparent)
+	}
+	root := ui.Column(c).Fill()
+	brand.ApplyPanelBackdrop(c, root)
+	root.Children(func() {
+		hdr := ui.Column(c.Key("scroll-header")).FillWidth().Padding(14, 16, 10)
+		brand.ApplyGlassBar(c, hdr, false, t.Background, t.Border)
+		hdr.Children(func() {
 			panelHeader(c, "长截图", "框选滚动区域，自动拼接", func() {
 				state := "就绪"
 				switch {
@@ -307,7 +313,9 @@ func (v *scrollWindow) view(c *ui.Context) {
 					})
 				}
 			} else {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(10, 12).Radius(8).Background(t.Surface).Border(1, t.Border).Children(func() {
+				statusCard := ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(10, 12).Radius(10)
+				brand.ApplyGlassCard(c, statusCard, t.Surface, t.Border)
+				statusCard.Children(func() {
 					ui.Box(c).Size(8, 8).Radius(4).Background(v.overlayStatusDot(t)).Shrink(0)
 					ui.Text(c, fmt.Sprintf("已拼接高度：%d px", v.height)).FontFeatures("tnum").FontWeight(600)
 				})
@@ -337,13 +345,17 @@ func (v *scrollWindow) view(c *ui.Context) {
 				}
 			})
 			if v.preview != nil {
-				ui.Box(c).Height(300).FillWidth().Radius(8).Clip().Background(t.Surface).Border(1, t.Border).Draw(func(p *ui.Painter, r ui.Rect) {
+				pv := ui.Box(c).Height(300).FillWidth().Radius(10).Clip()
+				brand.ApplyGlassCard(c, pv, t.Surface, t.Border)
+				pv.Draw(func(p *ui.Painter, r ui.Rect) {
 					if v.preview != nil {
 						v.drawPreview(p, r)
 					}
 				})
 			} else {
-				ui.Column(c).Padding(14, 16).Gap(8).FillWidth().Radius(10).Background(t.Surface).Border(1, t.Border).Children(func() {
+				steps := ui.Column(c).Padding(14, 16).Gap(8).FillWidth().Radius(12)
+				brand.ApplyGlassCard(c, steps, t.Surface, t.Border)
+				steps.Children(func() {
 					ui.Text(c, "操作步骤").FontSize(12).FontWeight(600).TextColor(t.TextMuted)
 					ui.Text(c, "1. 选择共享的窗口或显示器").FontSize(13)
 					ui.Text(c, "2. 框选需要滚动的内容").FontSize(13)
@@ -351,8 +363,9 @@ func (v *scrollWindow) view(c *ui.Context) {
 				})
 			}
 		})
-		ui.Row(c.Key("scroll-footer")).FillWidth().Padding(10, 16).Gap(8).Wrap().Justify(ui.End).
-			Background(t.Background).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Children(func() {
+		footer := ui.Row(c.Key("scroll-footer")).FillWidth().Padding(10, 16).Gap(8).Wrap().Justify(ui.End)
+		brand.ApplyGlassBar(c, footer, true, t.Background, t.Border)
+		footer.Children(func() {
 			if ui.Button(c, "取消").Disabled(v.ending).Clicked() {
 				v.win.Close()
 			}
@@ -407,7 +420,16 @@ func (v *scrollWindow) resume() {
 
 func (v *scrollWindow) floatingView(c *ui.Context) {
 	t := c.Theme()
-	ui.Column(c).Fill().Padding(12).Gap(8).Background(t.Background).Children(func() {
+	root := ui.Column(c).Fill().Padding(12).Gap(8)
+	if c.Vibrancy() {
+		c.Root().Background(ui.Transparent)
+		root.Background(ui.Transparent)
+	} else if brand.Glass() {
+		brand.ApplyFloatingGlass(c, root, 0.14, t.Background, t.Border)
+	} else {
+		root.Background(t.Background)
+	}
+	root.Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Size(6, 6).Radius(3).Background(v.overlayStatusDot(t)).Shrink(0)
 			ui.Text(c, fmt.Sprintf("长截图 · %d px", v.height)).FontWeight(600).Grow(1)
@@ -433,7 +455,7 @@ func (v *scrollWindow) floatingView(c *ui.Context) {
 		ui.Row(c).Grow(1).MinHeight(0).Gap(8).AlignItems(ui.Center).Children(func() {
 			if v.preview != nil {
 				ui.Box(c.Key("floating-preview")).Size(48, 52).Radius(6).Clip().
-					Background(t.Surface).Border(1, t.Border).Shrink(0).
+					Background(brand.GlassWell(c)).Border(1, brand.GlassWellBorder(c)).Shrink(0).
 					Draw(func(p *ui.Painter, r ui.Rect) {
 						if v.preview != nil {
 							v.drawPreview(p, ui.Rect{X: r.X + 2, Y: r.Y + 2, W: max(0, r.W-4), H: max(0, r.H-4)})
@@ -445,18 +467,18 @@ func (v *scrollWindow) floatingView(c *ui.Context) {
 			})
 		})
 		ui.Row(c).Gap(6).Justify(ui.End).Children(func() {
-			if ui.Button(c, "取消").Radius(8).Disabled(v.ending).Clicked() {
+			if brand.GlassButton(c, ui.Button(c, "取消").Radius(8).Disabled(v.ending)).Clicked() {
 				v.win.Close()
 			}
-			if ui.Button(c, "撤回").Radius(8).Disabled(!v.canUndo || v.ending).Clicked() {
+			if brand.GlassButton(c, ui.Button(c, "撤回").Radius(8).Disabled(!v.canUndo || v.ending)).Clicked() {
 				v.paused = true
 				v.send("undo")
 			}
 			if v.paused {
-				if ui.Button(c, "继续").Radius(8).Disabled(v.sourceEnded || v.ending).Clicked() {
+				if brand.GlassButton(c, ui.Button(c, "继续").Radius(8).Disabled(v.sourceEnded || v.ending)).Clicked() {
 					v.resume()
 				}
-			} else if ui.Button(c, "暂停").Radius(8).Disabled(v.ending).Clicked() {
+			} else if brand.GlassButton(c, ui.Button(c, "暂停").Radius(8).Disabled(v.ending)).Clicked() {
 				v.paused = true
 				v.send("pause")
 			}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/wildalley/framely/internal/brand"
 )
 
 type gifFramePreview struct {
@@ -123,7 +124,9 @@ func (v *videoWindow) gifSelectionView(c *ui.Context) {
 		if f.bitmap != nil {
 			ui.Image(c, f.bitmap).Fit(ui.Contain).FillWidth().Height(126).Label("GIF 选段画面预览")
 		} else {
-			ui.Box(c).FillWidth().Height(126).Radius(8).Background(c.Theme().Surface).Center().Children(func() {
+			placeholder := ui.Box(c).FillWidth().Height(126).Radius(10).Center()
+			brand.ApplyGlassCard(c, placeholder, c.Theme().Surface, c.Theme().Border)
+			placeholder.Children(func() {
 				ui.Text(c, "选段画面预览").FontSize(12).TextColor(c.Theme().TextMuted)
 			})
 		}

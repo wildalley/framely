@@ -173,7 +173,7 @@ func (s *application) openVideo(tab int) {
 	v := newVideoWindow(s, ctx, cancel)
 	v.gifFrame.load, v.gifFrame.run, v.gifFrame.later = videoPreviewAt, s.worker, v.later
 	v.tab = tab
-	v.win = mygo.NewWindow(mygo.WindowOptions{Title: brand.Title("录屏"), Width: 480, Height: 500, MinWidth: 400, MinHeight: 360, UseContentSize: true, AlwaysOnTop: true, Content: ui.View(v.view)})
+	v.win = mygo.NewWindow(mygo.WindowOptions{Title: brand.Title("录屏"), Width: 480, Height: 500, MinWidth: 400, MinHeight: 360, UseContentSize: true, AlwaysOnTop: true, Vibrancy: brand.WindowVibrancy(), Content: ui.View(v.view)})
 	capture.ExcludeWindow(v.win.NativeHandle())
 	s.video = v
 	s.operations++
@@ -277,9 +277,15 @@ func (v *videoWindow) view(c *ui.Context) {
 	}
 	locked := v.running || v.busy
 	t := c.Theme()
-	ui.Column(c).Fill().Background(t.Background).Children(func() {
-		ui.Column(c.Key("video-header")).FillWidth().Padding(14, 16, 10).Gap(10).
-			BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
+	if c.Vibrancy() {
+		c.Root().Background(ui.Transparent)
+	}
+	root := ui.Column(c).Fill()
+	brand.ApplyPanelBackdrop(c, root)
+	root.Children(func() {
+		hdr := ui.Column(c.Key("video-header")).FillWidth().Padding(14, 16, 10).Gap(10)
+		brand.ApplyGlassBar(c, hdr, false, t.Background, t.Border)
+		hdr.Children(func() {
 			panelHeader(c, "屏幕录制", "区域录屏 · MP4 · 可转 GIF", func() {
 				state := "就绪"
 				switch {
@@ -354,8 +360,9 @@ func (v *videoWindow) view(c *ui.Context) {
 				}
 			}
 		})
-		ui.Row(c.Key("video-footer")).FillWidth().Padding(10, 16).Gap(8).Justify(ui.End).
-			Background(t.Background).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Children(func() {
+		footer := ui.Row(c.Key("video-footer")).FillWidth().Padding(10, 16).Gap(8).Justify(ui.End)
+		brand.ApplyGlassBar(c, footer, true, t.Background, t.Border)
+		footer.Children(func() {
 			switch {
 			case v.running:
 				label := "暂停"
@@ -453,7 +460,9 @@ func (v *videoWindow) recordView(c *ui.Context) {
 		}
 		ui.Column(c).Gap(5).Children(func() {
 			ui.Text(c, "保存位置").FontSize(12)
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(8, 10).Radius(8).Background(c.Theme().Surface).Border(1, c.Theme().Border).Children(func() {
+			dirCard := ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(8, 10).Radius(10)
+			brand.ApplyGlassCard(c, dirCard, c.Theme().Surface, c.Theme().Border)
+			dirCard.Children(func() {
 				where := v.app.recordDir()
 				if v.app.cfg.AskRecordPath {
 					where = "每次询问（默认 " + where + "）"
@@ -470,7 +479,9 @@ func (v *videoWindow) recordView(c *ui.Context) {
 		ui.Text(c, "首次框选后自动记住区域，再次录制无需重选。结束后自动保存，也可从托盘暂停或结束。").FontSize(12).TextColor(muted)
 	}
 	if v.running || v.status.Finished {
-		ui.Column(c).FillWidth().Padding(10, 12).Gap(4).Radius(8).Background(c.Theme().Surface).Border(1, c.Theme().Border).Children(func() {
+		statsCard := ui.Column(c).FillWidth().Padding(10, 12).Gap(4).Radius(10)
+		brand.ApplyGlassCard(c, statsCard, c.Theme().Surface, c.Theme().Border)
+		statsCard.Children(func() {
 			ui.Text(c, clock(v.status.ElapsedMS)).FontSize(32).FontWeight(500).FontFeatures("tnum")
 			encoder := v.status.Encoder
 			if encoder == "mpeg4" {
@@ -493,7 +504,9 @@ func (v *videoWindow) recordView(c *ui.Context) {
 		})
 	}
 	if v.path != "" && !v.running && !v.busy {
-		ui.Column(c).FillWidth().Padding(10, 12).Gap(8).Radius(8).Background(c.Theme().Surface).Border(1, c.Theme().Border).Children(func() {
+		savedCard := ui.Column(c).FillWidth().Padding(10, 12).Gap(8).Radius(10)
+		brand.ApplyGlassCard(c, savedCard, c.Theme().Surface, c.Theme().Border)
+		savedCard.Children(func() {
 			ui.Text(c, "视频已保存").FontWeight(600)
 			if v.preview != nil {
 				ui.Image(c, v.preview).Fit(ui.Contain).FillWidth().Height(140).Label("视频首帧预览")
