@@ -14,18 +14,19 @@ Framely is an open-source desktop tool for screenshots, annotations, image pinni
 
 ![Framely 原生截图编辑器，画布使用生成的示例内容](docs/images/framely.png)
 
-**v0.5.0** 重做界面（系统蓝 / 石墨灰两套主题、底部一体化编辑栏），离线 OCR 改为原生 Rust + ONNX Runtime 引擎，安装包大幅缩小；Linux 录屏支持系统声音与麦克风。详见 [发布说明](docs/releases/v0.5.0.md) 和 [更新日志](CHANGELOG.md)。
+**v0.6.0** 新增类 PixPin 智能自动识别区域（悬停高亮、单击选区、滚轮切换层级）、离线表格识别与 Excel `.xlsx`/CSV/Markdown 导出、序号标注、画布二次裁剪、高斯模糊打码、美化导出、自由缩放/平移、默认目录快捷保存、钉图滚轮透明与鼠标穿透、录屏倒计时，并彻底修复 Windows 长截图与动态窄侧栏重复拼接。详见 [发布说明](docs/releases/v0.6.0.md) 和 [更新日志](CHANGELOG.md)。
 
 ## 功能
 
 | 功能 | 用法 |
 | --- | --- |
-| 截图 | 框选后拖动、拉伸或用方向键微调；直接复制、保存，或进入标注。支持打开图片与粘贴图片。 |
-| 标注 | 画笔、荧光笔、矩形、椭圆、箭头、文字与马赛克；支持颜色、粗细、透明度、圆角及撤销重做。 |
-| 钉图 | 图片置顶显示，拖动移动、滚轮缩放；悬停或 Tab 聚焦显示操作栏，小图可用 Shift+F10 打开菜单，双击回到编辑。 |
-| 长截图 | Windows / Linux 支持滚动拼接、暂停、撤回与完成；自动滚动取决于系统授权能力。 |
-| 录屏 | 沿用截图选区或上次录制区域，支持 30/60 fps MP4、暂停与继续，以及视频转 GIF。Linux 支持录制系统播放声和麦克风。 |
-| 离线取字 | 内置中英文 OCR 模型；长图分块识别，支持中文分词、单字选择、拖动选词、边缘自动滚动和组合复制。 |
+| 截图与智能吸附 | 悬停自动识别窗口与 UI 卡片/面板，单击直接选中，滚轮/`Tab` 切换嵌套层级，按住拖动照常自由框选；支持打开与粘贴图片。 |
+| 标注与二次裁剪 | 画笔、荧光笔、矩形、椭圆、箭头、序号（`N`）、文字、像素马赛克与高斯模糊；支持画布内二次裁剪（`C`）、`Ctrl+D` 复制标注及撤销重做。 |
+| 缩放与美化导出 | 画布支持最高 400% 鼠标锚点缩放与滚轮/中键平移；支持一键美化背景、圆角与柔和投影预览，配置默认目录后 `Ctrl+S` 一键直存。 |
+| 钉图 | 图片置顶显示，拖动移动、滚轮缩放、`Ctrl/Alt+滚轮` 调透明度（20%–100%）、右键开启鼠标穿透（托盘一键恢复），双击回到编辑。 |
+| 长截图 | Windows / Linux 支持滚动拼接、自动/手动切换、固定侧栏去重、暂停、撤回与完成。 |
+| 录屏 | 沿用截图选区或上次录制区域，支持 30/60 fps MP4、3/5 秒倒计时、暂停与继续，以及视频转 GIF。Linux 支持录制系统播放声和麦克风。 |
+| 离线取字与表格 | 内置中英文 OCR 模型；支持选词/单字/拖动扫选复制，并自动识别表格结构，在线编辑单元格与导出 Excel（`.xlsx`）、CSV、TSV、Markdown。 |
 | 翻译 | 取字后对照原文与译文；可取消，重试及失败保留旧译文；支持按需下载的离线中英模型，以及使用个人密钥的在线翻译服务。 |
 | 取色 | 放大镜查看像素与颜色，复制 `#RRGGBB`；Windows / Linux 可使用独立取色器。 |
 | 导出 | 复制到剪贴板，或保存为 PNG、JPEG、WebP；PNG / WebP 支持透明度。 |
@@ -34,23 +35,23 @@ Framely is an open-source desktop tool for screenshots, annotations, image pinni
 
 ## 下载与安装
 
-当前版本为 **v0.5.0**，完整发行包包含屏幕采集、录屏和离线 OCR 组件，使用时无需另装 Go、Python 或 FFmpeg。离线翻译模型需在设置中单独下载。
+当前版本为 **v0.6.0**，完整发行包包含屏幕采集、录屏和离线 OCR 组件，使用时无需另装 Go、Python 或 FFmpeg。离线翻译模型需在设置中单独下载。
 
 从 [GitHub Releases](https://github.com/wildalley/framely/releases/latest) 下载对应平台的附件；发布页提供 `SHA256SUMS` 用于校验。
 
 | 平台 | 附件 |
 | --- | --- |
-| Windows x64 | `framely-0.5.0-windows-amd64-setup.exe` 或 `framely-0.5.0-windows-amd64-portable.zip` |
-| macOS 15+ · Apple Silicon | `framely-0.5.0-darwin-arm64.dmg` |
-| macOS 15+ · Intel | `framely-0.5.0-darwin-amd64.dmg` |
-| Ubuntu / Debian x64 | `framely-0.5.0-linux-amd64.deb` |
-| Arch Linux x64 | `framely-0.5.0-1-x86_64.pkg.tar.zst` |
-| 其他 Linux x64 | `framely-0.5.0-linux-amd64-portable.tar.gz` |
+| Windows x64 | `framely-0.6.0-windows-amd64-setup.exe` 或 `framely-0.6.0-windows-amd64-portable.zip` |
+| macOS 15+ · Apple Silicon | `framely-0.6.0-darwin-arm64.dmg` |
+| macOS 15+ · Intel | `framely-0.6.0-darwin-amd64.dmg` |
+| Ubuntu / Debian x64 | `framely-0.6.0-linux-amd64.deb` |
+| Arch Linux x64 | `framely-0.6.0-1-x86_64.pkg.tar.zst` |
+| 其他 Linux x64 | `framely-0.6.0-linux-amd64-portable.tar.gz` |
 
 - **Windows**：运行安装器，或将便携 ZIP 完整解压后启动应用。
 - **macOS**：打开 DMG，将 `Framely.app` 复制到「应用程序」。
-- **Ubuntu / Debian**：执行 `sudo apt install ./framely-0.5.0-linux-amd64.deb`。
-- **Arch Linux**：执行 `sudo pacman -U ./framely-0.5.0-1-x86_64.pkg.tar.zst`。
+- **Ubuntu / Debian**：执行 `sudo apt install ./framely-0.6.0-linux-amd64.deb`。
+- **Arch Linux**：执行 `sudo pacman -U ./framely-0.6.0-1-x86_64.pkg.tar.zst`。
 - **Linux 便携版**：解压后执行 `./install.sh`，之后从应用菜单或 `framely` 启动。
 
 ### 升级后仍显示旧版？
