@@ -6,7 +6,7 @@ import (
 	"io"
 )
 
-const Version = "0.6.0"
+const Version = "0.6.1"
 
 type Launch struct {
 	Hidden    bool
