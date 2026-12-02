@@ -25,9 +25,10 @@ type Line struct {
 	Tile       int      `json:"tile,omitempty"`
 }
 type Result struct {
-	Lines []Line `json:"lines"`
-	Model string `json:"model"`
-	Error string `json:"error,omitempty"`
+	Lines []Line     `json:"lines"`
+	Model string     `json:"model"`
+	Error string     `json:"error,omitempty"`
+	Grid  *TableGrid `json:"grid,omitempty"`
 }
 
 // Each worker loads its own models and inference runtime (about 200 MiB in
@@ -90,6 +91,7 @@ func RecognizePrepared(ctx context.Context, prepare func(context.Context) (*imag
 	if err = ctx.Err(); err != nil {
 		return Result{}, err
 	}
+	grid := DetectTableGrid(img)
 	result, err := sharedWorker.recognize(ctx, img, progress)
 	if err != nil {
 		return Result{}, err
@@ -98,6 +100,7 @@ func RecognizePrepared(ctx context.Context, prepare func(context.Context) (*imag
 		return Result{}, err
 	}
 	result.Lines = MergeLines(result.Lines)
+	result.Grid = grid
 	return result, nil
 }
 
