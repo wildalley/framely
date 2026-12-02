@@ -8,7 +8,7 @@
 
 基于 **Go + MyGo 原生 UI** 与 **Rust 原生 ONNX 推理引擎** 构建，支持 **Windows、Linux 与 macOS**。一次框选即可完成复制、保存、标注、钉图、长截图、录屏、取字、提表格或翻译；每张图片独立开窗，关闭即释放内存与编辑历史。
 
-[下载最新版](https://github.com/wildalley/framely/releases/latest) · [更新日志](CHANGELOG.md) · [发布说明](docs/releases/v0.6.1.md) · [使用与开发说明](docs/NATIVE.md) · [问题反馈](https://github.com/wildalley/framely/issues)
+[下载最新版](https://github.com/wildalley/framely/releases/latest) · [更新日志](CHANGELOG.md) · [发布说明](docs/releases/v0.6.2.md) · [使用与开发说明](docs/NATIVE.md) · [问题反馈](https://github.com/wildalley/framely/issues)
 
 ![Framely 原生截图编辑器](docs/images/framely.png)
 
@@ -27,18 +27,18 @@
 
 ## 下载与安装
 
-当前版本为 **v0.6.1**。发行包已内置屏幕采集、录屏与离线 OCR 组件，无需额外安装 Go、Python 或 FFmpeg（离线翻译模型在设置中按需下载）。
+当前版本为 **v0.6.2**。发行包已内置屏幕采集、录屏与离线 OCR 组件，无需额外安装 Go、Python 或 FFmpeg（离线翻译模型在设置中按需下载）。
 
 从 [GitHub Releases](https://github.com/wildalley/framely/releases/latest) 下载对应平台附件（发布页附 `SHA256SUMS`）：
 
 | 平台 | 安装包 |
 | --- | --- |
-| Windows x64 | `framely-0.6.1-windows-amd64-setup.exe` / `framely-0.6.1-windows-amd64-portable.zip` |
-| macOS 15+ (Apple Silicon) | `framely-0.6.1-darwin-arm64.dmg` |
-| macOS 15+ (Intel) | `framely-0.6.1-darwin-amd64.dmg` |
-| Ubuntu / Debian x64 | `framely-0.6.1-linux-amd64.deb`（`sudo apt install ./framely-0.6.1-linux-amd64.deb`） |
-| Arch Linux x64 | `framely-0.6.1-1-x86_64.pkg.tar.zst`（`sudo pacman -U ./framely-0.6.1-1-x86_64.pkg.tar.zst`） |
-| 其他 Linux x64 | `framely-0.6.1-linux-amd64-portable.tar.gz`（解压后执行 `./install.sh`） |
+| Windows x64 | `framely-0.6.2-windows-amd64-setup.exe` / `framely-0.6.2-windows-amd64-portable.zip` |
+| macOS 15+ (Apple Silicon) | `framely-0.6.2-darwin-arm64.dmg` |
+| macOS 15+ (Intel) | `framely-0.6.2-darwin-amd64.dmg` |
+| Ubuntu / Debian x64 | `framely-0.6.2-linux-amd64.deb`（`sudo apt install ./framely-0.6.2-linux-amd64.deb`） |
+| Arch Linux x64 | `framely-0.6.2-1-x86_64.pkg.tar.zst`（`sudo pacman -U ./framely-0.6.2-1-x86_64.pkg.tar.zst`） |
+| 其他 Linux x64 | `framely-0.6.2-linux-amd64-portable.tar.gz`（解压后执行 `./install.sh`） |
 
 > 升级前请先从托盘选择「退出 Framely」，再安装并启动新版。
 

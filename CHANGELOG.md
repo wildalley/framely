@@ -1,5 +1,10 @@
 # 更新日志
 
+## v0.6.2 — 2026-12-02
+
+- 跨平台托盘空闲内存自动回收：所有图片/选区/OCR/录屏/长截图/设置窗口关闭且无活跃任务满 3 秒后，后台自动触发 `debug.FreeOSMemory()` 归还大图操作留下的空闲 Go 堆页（3 秒内有新操作自动取消，绝不打断连续截图）。
+- 平台原生堆优化：Windows 通过纯 Go 调用 `kernel32.dll` 的 `HeapCompact` 与 `SetProcessWorkingSetSize(-1, -1)` 裁剪空闲工作集；Linux（glibc）同步调用 `malloc_trim(0)` 释放 GTK/Cairo 残留 C 堆页；macOS 结合系统 `libmalloc` 自动回收。
+
 ## v0.6.1 — 2026-12-02
 
 - 新增「外观模式」切换（跟随系统 / 浅色 / 深色）：在设置「常规与外观」页提供即时预览分段开关并持久化，同步通过 `mygo.Theme.SetSource` 切换原生窗体外观与全部已打开窗口。

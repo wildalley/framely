@@ -2,7 +2,11 @@
 
 Framely · 取景基于 Go + MyGo。下方按日期记录改进与计划。
 
-- MyGo 0.10.0，当前发布版本为 0.6.1。
+- MyGo 0.10.0，当前发布版本为 0.6.2。
+
+## 跨平台托盘空闲内存自动回收（2026-12-02，v0.6.2）
+
+- [x] **跨平台托盘空闲内存自动归还**：所有窗口与任务回到空闲满 3 秒（防抖，新操作自动取消）后，后台执行 `debug.FreeOSMemory()` 归还全屏截图/编码留下的空闲 Go 堆；Linux（glibc）同步执行 `malloc_trim(0)` 裁剪 C 堆；Windows 通过 `kernel32.dll` 执行 `HeapCompact` + `SetProcessWorkingSetSize(-1, -1)` 将空闲工作集页退回 Standby RAM，不影响下次秒开。
 
 ## 外观模式切换、MyGo 液态玻璃全组件统一与无边框编辑器（2026-12-02，v0.6.1）
 
