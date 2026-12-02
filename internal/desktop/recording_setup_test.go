@@ -23,13 +23,13 @@ func TestRecordingSetupSurvivesRestartAndRejectsInvalidHistory(t *testing.T) {
 		t.Skip("XDG configuration fixture")
 	}
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	setup := recordingSetup{Selection: testRecordingSelection(), FPS: "30", Quality: "1440p", MutePlayback: true, Microphone: true}
+	setup := recordingSetup{Selection: testRecordingSelection(), FPS: "30", Quality: "1440p", Countdown: 3, MutePlayback: true, Microphone: true}
 	if err := saveRecordingSetup(setup); err != nil {
 		t.Fatal(err)
 	}
 	loaded := loadRecordingSetup()
 	if loaded.Selection == nil || *loaded.Selection != *setup.Selection || loaded.FPS != "30" || loaded.Quality != "1440p" ||
-		!loaded.MutePlayback || !loaded.Microphone {
+		loaded.Countdown != 3 || !loaded.MutePlayback || !loaded.Microphone {
 		t.Fatalf("lost recording history: %+v", loaded)
 	}
 	path, _ := recordingSetupPath()
@@ -37,12 +37,12 @@ func TestRecordingSetupSurvivesRestartAndRejectsInvalidHistory(t *testing.T) {
 	if err != nil || info.Mode().Perm() != 0600 {
 		t.Fatal("recording history must be private", err)
 	}
-	for _, data := range []string{`{`, `{"fps":"120","quality":"unknown","selection":{"Size":{"X":100,"Y":100}}}`} {
+	for _, data := range []string{`{`, `{"fps":"120","quality":"unknown","countdown":99,"selection":{"Size":{"X":100,"Y":100}}}`} {
 		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
 			t.Fatal(err)
 		}
 		loaded := loadRecordingSetup()
-		if loaded.Selection != nil || loaded.FPS != "60" || loaded.Quality != "1080p" || loaded.MutePlayback || loaded.Microphone {
+		if loaded.Selection != nil || loaded.FPS != "60" || loaded.Quality != "1080p" || loaded.Countdown != 0 || loaded.MutePlayback || loaded.Microphone {
 			t.Fatalf("invalid history was not repaired: %+v", loaded)
 		}
 	}
@@ -88,5 +88,37 @@ func TestRecordingRepeatControlsStayVisibleAndRestoreQuality(t *testing.T) {
 			}
 			saveShortcutPreview(t, tt, "recording-repeat-"+v.fps+"-dark-"+map[bool]string{true: "true", false: "false"}[dark])
 		}
+	}
+}
+
+func TestRecordingCountdownGeometryViewAndTrayStatus(t *testing.T) {
+	display := mygo.Display{Bounds: mygo.Rectangle{X: 0, Y: 0, Width: 1920, Height: 1080}}
+	// Region centered around (1000, 500) in 1:1 coordinates.
+	r := countdownRect(display, image.Rect(600, 300, 1400, 700), image.Pt(1920, 1080))
+	if r.W != countdownBadgeSize || r.H != countdownBadgeSize {
+		t.Fatalf("unexpected countdown size: %+v", r)
+	}
+	if gotCX := r.X + r.W/2; gotCX < 999 || gotCX > 1001 {
+		t.Fatalf("countdown not centered horizontally: %+v", r)
+	}
+	// Edge region clamps safely inside the display.
+	edge := countdownRect(display, image.Rect(0, 0, 40, 40), image.Pt(1920, 1080))
+	if edge.X < 12 || edge.Y < 12 {
+		t.Fatalf("countdown escaped display edge: %+v", edge)
+	}
+
+	s := &application{recordingSetup: recordingSetup{Countdown: 3}}
+	v := newVideoWindow(s, nil, nil)
+	if v.countdown != "3 秒" {
+		t.Fatalf("countdown label = %q, want 3 秒", v.countdown)
+	}
+	v.countdownLeft = 3
+	if got := v.trayStatus(); got != "倒计时 3 秒…" {
+		t.Fatalf("trayStatus = %q", got)
+	}
+	tt := ui.NewTester(v.countdownView, int(countdownBadgeSize), int(countdownBadgeSize))
+	img := tt.Image()
+	if img == nil || img.Bounds().Dx() != int(countdownBadgeSize) {
+		t.Fatalf("countdown overlay failed to render")
 	}
 }

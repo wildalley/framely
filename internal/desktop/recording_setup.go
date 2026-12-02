@@ -17,6 +17,7 @@ type recordingSetup struct {
 	Selection    *editor.ScreenSelection `json:"selection,omitempty"`
 	FPS          string                  `json:"fps"`
 	Quality      string                  `json:"quality"`
+	Countdown    int                     `json:"countdown,omitempty"`
 	MutePlayback bool                    `json:"mutePlayback,omitempty"`
 	Microphone   bool                    `json:"microphone,omitempty"`
 }
@@ -30,12 +31,39 @@ func (s recordingSetup) normalized() recordingSetup {
 	default:
 		s.Quality = "1080p"
 	}
+	switch s.Countdown {
+	case 0, 3, 5:
+	default:
+		s.Countdown = 0
+	}
 	if s.Selection != nil {
 		if _, err := s.Selection.ForStream(s.Selection.Size); err != nil || s.Selection.Display.Width <= 0 || s.Selection.Display.Height <= 0 {
 			s.Selection = nil
 		}
 	}
 	return s
+}
+
+func countdownLabel(seconds int) string {
+	switch seconds {
+	case 3:
+		return "3 秒"
+	case 5:
+		return "5 秒"
+	default:
+		return "无"
+	}
+}
+
+func countdownSeconds(label string) int {
+	switch label {
+	case "3 秒":
+		return 3
+	case "5 秒":
+		return 5
+	default:
+		return 0
+	}
 }
 
 func recordingSetupPath() (string, error) {

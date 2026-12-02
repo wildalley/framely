@@ -149,6 +149,12 @@ func (v *videoWindow) runRecording(ctx context.Context, request recordingRequest
 		v.report(err)
 		return
 	}
+	if err := v.runCountdown(ctx, selected, request.setup.Countdown); err != nil {
+		if ctx.Err() == nil {
+			v.report(err)
+		}
+		return
+	}
 	transferred = true // Session owns the source, including all failure paths.
 	result, err := session.Run(ctx, recordingSource{source}, request.commands, func(update recording.Update) {
 		if update.Command == "mic-on" && update.Err == nil {
