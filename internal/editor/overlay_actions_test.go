@@ -196,6 +196,7 @@ func TestPickerActionsReportWhatToDo(t *testing.T) {
 		{"长截图", PickScroll, ""},
 		{"录屏", PickRecord, ""},
 		{"取字", PickText, ""},
+		{"表格", PickTable, ""},
 		{"翻译", PickTranslate, ""},
 		{"钉在屏幕上（双击选区）", PickPin, ""},
 		{"打开编辑窗口", PickEdit, ""},
