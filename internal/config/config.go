@@ -48,11 +48,19 @@ type Config struct {
 	TranslateModel   string `json:"translateModel,omitempty"`
 	// Theme selects the UI color palette: "blue" (default) or "graphite".
 	Theme string `json:"theme,omitempty"`
+	// Appearance selects light/dark mode: "system" (default), "light", or "dark".
+	Appearance string `json:"appearance,omitempty"`
+	// GlassUI enables MyGo Liquid Glass surfaces and native window vibrancy.
+	GlassUI bool `json:"glassUI,omitempty"`
 }
 
 const (
 	ThemeBlue     = "blue"
 	ThemeGraphite = "graphite"
+
+	AppearanceSystem = "system"
+	AppearanceLight  = "light"
+	AppearanceDark   = "dark"
 )
 
 // NormalizeTheme returns a valid UI theme identifier, defaulting to ThemeBlue.
@@ -65,9 +73,21 @@ func NormalizeTheme(s string) string {
 	}
 }
 
+// NormalizeAppearance returns a valid appearance mode, defaulting to AppearanceSystem.
+func NormalizeAppearance(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case AppearanceLight:
+		return AppearanceLight
+	case AppearanceDark:
+		return AppearanceDark
+	default:
+		return AppearanceSystem
+	}
+}
+
 // Default is the configuration of a first launch.
 func Default() Config {
-	return Config{CaptureShortcut: DefaultShortcut, AutomaticScroll: runtime.GOOS == "windows", Theme: ThemeBlue}
+	return Config{CaptureShortcut: DefaultShortcut, AutomaticScroll: runtime.GOOS == "windows", Theme: ThemeBlue, Appearance: AppearanceSystem}
 }
 
 // Path is where the configuration is kept: ~/.config/framely/config.json
@@ -112,6 +132,11 @@ func Load() (c Config, repaired bool) {
 		repaired = true
 	}
 	c.Theme = normalizedTheme
+	normalizedAppearance := NormalizeAppearance(c.Appearance)
+	if c.Appearance != "" && c.Appearance != normalizedAppearance {
+		repaired = true
+	}
+	c.Appearance = normalizedAppearance
 	// Preserve an old endpoint for correction; never switch its credentials
 	// to another service or discard unrelated shortcuts because of its URL.
 	if c.validateShortcuts() != nil {
