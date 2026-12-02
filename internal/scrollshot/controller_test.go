@@ -104,8 +104,8 @@ func TestInputFailurePausesButAllowsManualContinuation(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.Scrolled(now, errors.New("input permission denied"))
-	if !c.Paused || c.Notice == "" {
-		t.Fatal("input failure was invisible")
+	if !c.Paused || c.Automatic || c.Notice == "" {
+		t.Fatal("input failure did not pause and switch off automatic mode")
 	}
 	c.Resume(false, now.Add(time.Second))
 	c.Feed(viewport(doc, 45, 240, 20, 16), now.Add(1500*time.Millisecond))

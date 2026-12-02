@@ -22,6 +22,7 @@ var (
 	getSystemMetrics   = screenUser32.NewProc("GetSystemMetrics")
 	setThreadDPI       = screenUser32.NewProc("SetThreadDpiAwarenessContext")
 	setDisplayAffinity = screenUser32.NewProc("SetWindowDisplayAffinity")
+	allowSetForeground = screenUser32.NewProc("AllowSetForegroundWindow")
 	createCompatibleDC = screenGDI32.NewProc("CreateCompatibleDC")
 	createDIBSection   = screenGDI32.NewProc("CreateDIBSection")
 	selectObject       = screenGDI32.NewProc("SelectObject")

@@ -314,8 +314,7 @@ func (v *scrollWindow) view(c *ui.Context) {
 			}
 			auto := ui.Checkbox(c.Key("automatic"), &v.automatic, "自动向下滚动").Disabled(v.loading || v.busy || !v.canAuto || v.sourceEnded || v.running && !v.autoGranted)
 			if auto.Changed() && v.running {
-				v.paused = true
-				v.send("pause")
+				v.send("mode")
 			}
 			if !v.loading && !v.canAuto {
 				ui.Text(c, "当前桌面未提供自动滚动所需的指针控制接口，可使用手动模式。").FontSize(12).TextColor(t.TextMuted)
@@ -412,11 +411,10 @@ func (v *scrollWindow) floatingView(c *ui.Context) {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Size(6, 6).Radius(3).Background(v.overlayStatusDot(t)).Shrink(0)
 			ui.Text(c, fmt.Sprintf("长截图 · %d px", v.height)).FontWeight(600).Grow(1)
-			auto := ui.Checkbox(c, &v.automatic, "自动滚动").Disabled(!v.autoGranted || v.sourceEnded || v.ending)
+			auto := ui.Checkbox(c.Key("floating-automatic"), &v.automatic, "自动滚动").Disabled(!v.autoGranted || v.sourceEnded || v.ending)
 			if auto.Changed() {
-				v.paused = true
 				v.invalidateOverlays()
-				v.send("pause")
+				v.send("mode")
 			}
 		})
 		status := "手动滚动页面；按截图快捷键完成"

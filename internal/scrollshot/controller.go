@@ -114,13 +114,28 @@ func (c *Controller) Tick(now time.Time) (changed, scroll bool) {
 }
 func (c *Controller) Scrolled(now time.Time, err error) {
 	if err != nil {
-		c.Pause("自动滚动已暂停：" + err.Error() + "。可改用手动模式继续。")
+		c.Automatic = false
+		c.Pause("自动滚动已暂停：" + err.Error() + "。已切回手动模式，点击「继续」后可手动滚动。")
 		return
 	}
 	c.waiting = true
 	c.lastScroll = now
 	c.nextScroll = now.Add(200 * time.Millisecond)
 	c.ignoreUntil = now.Add(120 * time.Millisecond)
+}
+func (c *Controller) SetAutomatic(automatic bool, now time.Time) {
+	if c.Automatic == automatic {
+		return
+	}
+	c.Automatic = automatic
+	c.waiting = false
+	c.unchanged = 0
+	if automatic {
+		c.nextScroll = now.Add(250 * time.Millisecond)
+		c.candidateAt = now
+	} else {
+		c.uncertainSince = time.Time{}
+	}
 }
 func (c *Controller) Pause(notice string) { c.Paused = true; c.Notice = notice; c.waiting = false }
 func (c *Controller) Resume(automatic bool, now time.Time) {

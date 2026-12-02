@@ -34,6 +34,7 @@ type undo struct {
 	previous, footer    *image.RGBA
 	top, bottom, height int
 	left, right         int
+	prevLeft, prevRight int
 	sidebarFill         [2]color.RGBA
 	sidebarFrame        *image.RGBA
 }
@@ -47,6 +48,7 @@ type Stitcher struct {
 	scrollbar                  image.Rectangle
 	sidebarFrame               *image.RGBA
 	left, right                int
+	prevLeft, prevRight        int
 	sidebarFill                [2]color.RGBA
 }
 
@@ -60,6 +62,7 @@ func (s *Stitcher) Undo() bool {
 	u := s.last
 	s.chunks, s.previous, s.footer, s.top, s.bottom, s.height = u.chunks, u.previous, u.footer, u.top, u.bottom, u.height
 	s.left, s.right = u.left, u.right
+	s.prevLeft, s.prevRight = u.prevLeft, u.prevRight
 	s.sidebarFill = u.sidebarFill
 	s.sidebarFrame = u.sidebarFrame
 	s.last = nil
@@ -71,6 +74,7 @@ func (s *Stitcher) Release() {
 	s.scrollbar = image.Rectangle{}
 	s.sidebarFrame = nil
 	s.left, s.right = 0, 0
+	s.prevLeft, s.prevRight = 0, 0
 	s.sidebarFill = [2]color.RGBA{}
 }
 
@@ -116,36 +120,72 @@ func (s *Stitcher) Add(frame *image.RGBA) (Outcome, error) {
 	if forward.ambiguous {
 		return Outcome{Height: s.height}, ErrAmbiguous
 	}
-	left, right := stationarySides(s.previous, frame, top, bottom)
-	if s.height > h {
-		left, right = min(left, s.left), min(right, s.right)
-	}
 	delta := forward.shift
+	left, right := stationarySides(s.previous, frame, top, bottom, delta, s.scrollbar)
 	if !s.fits(w, s.height+delta) {
 		return Outcome{Height: s.height}, ErrLimit
 	}
-	s.last = &undo{chunks: append([]*image.RGBA(nil), s.chunks...), previous: s.previous, footer: s.footer, top: s.top, bottom: s.bottom, height: s.height, left: s.left, right: s.right, sidebarFill: s.sidebarFill, sidebarFrame: s.sidebarFrame}
-	// Retain only the stationary strips, not the entire first screenshot.
-	// Copy them before prefix detaches the retained overlap from that frame.
-	if s.height == h {
-		s.sidebarFrame = sidebarPixels(s.previous, left, right)
-	}
+	s.last = &undo{chunks: append([]*image.RGBA(nil), s.chunks...), previous: s.previous, footer: s.footer, top: s.top, bottom: s.bottom, height: s.height, left: s.left, right: s.right, prevLeft: s.prevLeft, prevRight: s.prevRight, sidebarFill: s.sidebarFill, sidebarFrame: s.sidebarFrame}
 	// Replace the overlapping tail at a seam inside the moving content.
 	// Keeping only a newly revealed bottom strip duplicates sticky footers
 	// and can cut through rows when blank row padding is mistaken for a bar.
 	seam := (max(top, h/10) + h - max(bottom, h/12) - delta) / 2
 	cut := s.height - h + seam + delta
+	// Retain only the stationary strips from the first viewport, not the entire
+	// first screenshot. Shrink top-viewport sidebar bounds only while the new
+	// chunk still overlaps the first viewport (cut < h); wide content far below
+	// (such as full-width suggested topics at the bottom of a forum thread) must
+	// never unmask repeated sidebars on earlier chunks.
+	topLeft, topRight := left, right
+	if s.height == h {
+		s.sidebarFrame = sidebarPixels(s.previous, left, right)
+	} else if cut < h {
+		topLeft, topRight = min(left, s.left), min(right, s.right)
+	} else {
+		topLeft, topRight = s.left, s.right
+	}
 	s.chunks = s.prefix(cut)
 	s.top, s.bottom = top, bottom
-	if left != s.left || right != s.right {
+	if topLeft != s.left || topRight != s.right {
 		s.sidebarFill = [2]color.RGBA{
-			sidebarBackground(s.sidebarFrame, 0, left),
-			sidebarRightBackground(s.sidebarFrame, right),
+			sidebarBackground(s.sidebarFrame, 0, topLeft),
+			sidebarRightBackground(s.sidebarFrame, topRight),
 		}
 	}
-	s.left, s.right = left, right
+	s.left, s.right = topLeft, topRight
+	prevLeft, prevRight := s.prevLeft, s.prevRight
+	s.prevLeft, s.prevRight = left, right
 	s.previous = clone(frame, frame.Bounds())
-	s.chunks = append(s.chunks, s.previous.SubImage(image.Rect(0, seam, w, h)).(*image.RGBA))
+	chunk := clone(s.previous, image.Rect(0, seam, w, h))
+	// Erase stationary sidebars directly on each appended chunk. Use either the
+	// first-viewport sidebar or a late-appearing narrow sidebar (<= w/3) confirmed
+	// across two consecutive steps so a single periodic table shift can never
+	// misclassify scrolling content while a rail that appears below a wide header
+	// is kept once and never repeated.
+	confirmedLeft := s.left
+	if confirmedLeft == 0 && prevLeft > 0 && prevLeft <= w/3 && left <= w/3 {
+		confirmedLeft = prevLeft
+	}
+	confirmedRight := s.right
+	if confirmedRight == 0 && prevRight > 0 && prevRight <= w/3 && right <= w/3 {
+		confirmedRight = prevRight
+	}
+	eraseLeft, eraseRight := min(left, confirmedLeft), min(right, confirmedRight)
+	if eraseLeft > 0 {
+		fill := s.sidebarFill[0]
+		if s.left == 0 {
+			fill = sidebarBackground(s.previous, 0, eraseLeft)
+		}
+		draw.Draw(chunk, image.Rect(0, 0, eraseLeft, chunk.Rect.Dy()), image.NewUniform(fill), image.Point{}, draw.Src)
+	}
+	if eraseRight > 0 {
+		fill := s.sidebarFill[1]
+		if s.right == 0 {
+			fill = sidebarBackground(s.previous, w-eraseRight, w)
+		}
+		draw.Draw(chunk, image.Rect(w-eraseRight, 0, w, chunk.Rect.Dy()), image.NewUniform(fill), image.Point{}, draw.Src)
+	}
+	s.chunks = append(s.chunks, chunk)
 	s.footer = nil
 	s.height += delta
 	return Outcome{Added: delta, Height: s.height}, nil
@@ -204,23 +244,22 @@ func (s *Stitcher) Flatten() *image.RGBA {
 	if s.footer != nil {
 		draw.Draw(out, image.Rect(0, y, s.width, s.height), s.footer, s.footer.Rect.Min, draw.Src)
 	}
-	// Preserve each stationary sidebar once at its original size. Additional
-	// height is background, never stretched pixels from an avatar/text row.
+	// Preserve each stationary sidebar once at its original first-viewport size.
+	// Later chunks already erased their own stationary strips while preserving
+	// any genuinely full-width scrolling sections below the first viewport.
 	if f := s.sidebarFrame; f != nil {
 		for i, r := range []image.Rectangle{
-			image.Rect(0, 0, s.left, s.height),
-			image.Rect(s.width-s.right, 0, s.width, s.height),
+			image.Rect(0, 0, s.left, min(s.height, f.Rect.Dy())),
+			image.Rect(s.width-s.right, 0, s.width, min(s.height, f.Rect.Dy())),
 		} {
 			if r.Empty() {
 				continue
 			}
-			draw.Draw(out, r, image.NewUniform(s.sidebarFill[i]), image.Point{}, draw.Src)
 			sourceX := 0
 			if i == 1 {
 				sourceX = f.Rect.Dx() - s.right
 			}
-			draw.Draw(out, r.Intersect(image.Rect(0, 0, s.width, f.Rect.Dy())), f,
-				image.Pt(f.Rect.Min.X+sourceX, f.Rect.Min.Y), draw.Src)
+			draw.Draw(out, r, f, image.Pt(f.Rect.Min.X+sourceX, f.Rect.Min.Y), draw.Src)
 		}
 	}
 	if !s.scrollbar.Empty() {
@@ -269,18 +308,12 @@ func (t tiled) rgbaAt(x, y int) color.RGBA {
 	if !t.scrollbar.Empty() && x >= t.scrollbar.Min.X && x < t.scrollbar.Max.X {
 		x = max(0, t.scrollbar.Min.X-2)
 	}
-	if f := t.sidebarFrame; f != nil && (x < t.left || x >= t.bounds.Dx()-t.right) {
-		if y < f.Rect.Dy() {
-			fx := x
-			if x >= t.bounds.Dx()-t.right {
-				fx = f.Rect.Dx() - t.bounds.Dx() + x
-			}
-			return f.RGBAAt(f.Rect.Min.X+fx, f.Rect.Min.Y+y)
+	if f := t.sidebarFrame; f != nil && y < f.Rect.Dy() && (x < t.left || x >= t.bounds.Dx()-t.right) {
+		fx := x
+		if x >= t.bounds.Dx()-t.right {
+			fx = f.Rect.Dx() - t.bounds.Dx() + x
 		}
-		if x < t.left {
-			return t.sidebarFill[0]
-		}
-		return t.sidebarFill[1]
+		return f.RGBAAt(f.Rect.Min.X+fx, f.Rect.Min.Y+y)
 	}
 	i := sort.SearchInts(t.ends, y+1)
 	if i >= len(t.chunks) {
@@ -514,19 +547,56 @@ func match(a, b features, cols []int, top, bottom int) alignment {
 	return best
 }
 
-// Only contiguous unchanged columns at the outer edges qualify. Interior
+func channelDiff(a, b color.RGBA) int {
+	return max(abs(int(a.R)-int(b.R)), abs(int(a.G)-int(b.G)), abs(int(a.B)-int(b.B)))
+}
+
+// Only contiguous non-scrolling columns at the outer edges qualify. Interior
 // columns (for example repeated table values) must still follow the scroll.
-// Ignore fixed headers/footers when looking for a stationary navigation panel.
-func stationarySides(a, b *image.RGBA, top, bottom int) (int, int) {
+// Comparing against the known vertical shift delta lets fixed navigation rails
+// that contain small moving scroll indicators (such as a timeline scrubber or
+// unread counter) stay recognized, while genuine scrolling text, avatars, or
+// horizontal table dividers immediately stop the scan.
+func stationarySides(a, b *image.RGBA, top, bottom, delta int, scrollbar image.Rectangle) (int, int) {
 	w, h := a.Rect.Dx(), a.Rect.Dy()
+	y0, y1 := top, h-bottom
+	activeH := y1 - y0
+	if activeH <= 0 {
+		return 0, 0
+	}
+	maxChanged := max(2, activeH/4)
 	stationary := func(x int) bool {
-		changes := 0
-		for y := top; y < h-bottom; y++ {
-			ca, cb := a.RGBAAt(a.Rect.Min.X+x, a.Rect.Min.Y+y), b.RGBAAt(b.Rect.Min.X+x, b.Rect.Min.Y+y)
-			if max(abs(int(ca.R)-int(cb.R)), abs(int(ca.G)-int(cb.G)), abs(int(ca.B)-int(cb.B))) > 8 {
-				changes++
-				if changes >= 2 {
-					return false
+		if !scrollbar.Empty() && x >= scrollbar.Min.X && x < scrollbar.Max.X {
+			return true
+		}
+		changed, scrolledInk := 0, 0
+		for y := y0; y < y1; y++ {
+			ca := a.RGBAAt(a.Rect.Min.X+x, a.Rect.Min.Y+y)
+			cb := b.RGBAAt(b.Rect.Min.X+x, b.Rect.Min.Y+y)
+			if channelDiff(ca, cb) <= 8 {
+				continue
+			}
+			changed++
+			if changed >= maxChanged {
+				return false
+			}
+			if delta > 0 && y+delta < y1 {
+				shifted := a.RGBAAt(a.Rect.Min.X+x, a.Rect.Min.Y+y+delta)
+				shiftedNow := b.RGBAAt(b.Rect.Min.X+x, b.Rect.Min.Y+y+delta)
+				// A pixel only proves upward scrolling if it matches a(x, y+delta)
+				// AND the source at y+delta itself moved away (not a stationary
+				// widget of the same color sitting at y+delta).
+				if channelDiff(shifted, cb) <= 10 && channelDiff(shifted, shiftedNow) > 8 {
+					// Require vertical contrast so returning to a uniform vertical
+					// rail/track color is not mistaken for scrolling content.
+					up := b.RGBAAt(b.Rect.Min.X+x, b.Rect.Min.Y+max(y0, y-2))
+					down := b.RGBAAt(b.Rect.Min.X+x, b.Rect.Min.Y+min(y1-1, y+2))
+					if channelDiff(cb, up) > 8 || channelDiff(cb, down) > 8 {
+						scrolledInk++
+						if scrolledInk >= 3 {
+							return false
+						}
+					}
 				}
 			}
 		}
@@ -539,7 +609,7 @@ func stationarySides(a, b *image.RGBA, top, bottom int) (int, int) {
 	for right < w/2 && stationary(w-right-1) {
 		right++
 	}
-	minimum := max(24, w/20)
+	minimum := max(24, min(48, w/30))
 	if left < minimum {
 		left = 0
 	}

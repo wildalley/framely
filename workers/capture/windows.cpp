@@ -64,6 +64,7 @@ struct InputControl {
     int64_t statusSent=0;
 #endif
     RECT monitor; HMONITOR handle; DWORD owner; HWND target=nullptr; POINT last{};
+    std::chrono::steady_clock::time_point lastScrollAt{};
     std::atomic<bool> stop{false};
     struct sp_region region{}; // Read/write only while holding outputMutex.
     uint32_t sourceWidth=0,sourceHeight=0;
@@ -71,16 +72,24 @@ struct InputControl {
         MONITORINFO current{};current.cbSize=sizeof(current);
         if(!GetMonitorInfoW(handle,&current)||!EqualRect(&current.rcMonitor,&monitor))return "屏幕布局已变化，请重新开始长截图";
         if(x<0||y<0||x>=monitor.right-monitor.left||y>=monitor.bottom-monitor.top)return "滚动位置超出屏幕";
+        auto now=std::chrono::steady_clock::now();
+        // Reset previous target tracking after a pause or idle gap so resuming
+        // automatic scroll from the floating controller does not fail immediately.
+        if(target && now-lastScrollAt>std::chrono::seconds(2))target=nullptr;
         POINT point{monitor.left+x,monitor.top+y},cursor{};GetCursorPos(&cursor);
         if(target && (std::abs(cursor.x-last.x)>48||std::abs(cursor.y-last.y)>48)) {target=nullptr;return "鼠标已移开，自动滚动暂停；可手动滚动或重新启用自动模式";}
         HWND candidate=GetAncestor(WindowFromPoint(point),GA_ROOT);DWORD pid=0;GetWindowThreadProcessId(candidate,&pid);
         if(!candidate||pid==owner||pid==GetCurrentProcessId())return "滚动区域被 Framely 窗口遮挡，请移动或隐藏窗口";
         if(target && candidate!=target){target=nullptr;return "目标窗口已变化，自动滚动暂停";}
-        if(GetForegroundWindow()!=candidate && !SetForegroundWindow(candidate)){target=nullptr;return "无法激活目标窗口，请先点击它或使用手动滚动";}
         if(!SetCursorPos(point.x,point.y)){target=nullptr;return "无法定位滚动位置";}
+        // Best-effort foreground activation: hidden child workers are often blocked
+        // by Windows' foreground lock, while Windows 10/11 still delivers wheel
+        // events directly to the hovered window under the cursor.
+        if(GetForegroundWindow()!=candidate)SetForegroundWindow(candidate);
+        if(cursor.x!=point.x||cursor.y!=point.y)std::this_thread::sleep_for(std::chrono::milliseconds(15));
         INPUT input{};input.type=INPUT_MOUSE;input.mi.dwFlags=MOUSEEVENTF_WHEEL;input.mi.mouseData=static_cast<DWORD>(-WHEEL_DELTA);
         if(SendInput(1,&input,sizeof(input))!=1){target=nullptr;return "Windows 拒绝了滚轮输入，目标程序可能以管理员权限运行；可使用手动滚动";}
-        target=candidate;last=point;return {};
+        target=candidate;last=point;lastScrollAt=std::chrono::steady_clock::now();return {};
     }
 };
 

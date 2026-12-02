@@ -161,3 +161,34 @@ func TestSessionCancellationAndClosedControlsReleaseSource(t *testing.T) {
 		})
 	}
 }
+
+func TestModeAndPauseCommandsSyncAutomaticWithoutReverting(t *testing.T) {
+	page := document(160, 500)
+	region := image.Rect(0, 0, 160, 240)
+	controller, err := NewController(page.SubImage(region).(*image.RGBA), true, time.Now().Add(-time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer controller.Stitch.Release()
+	commands := make(chan Command, 4)
+	commands <- Command{Kind: "mode", Automatic: false}
+	commands <- Command{Kind: "pause", Automatic: false}
+	commands <- Command{Kind: "finish"}
+	var automatic []bool
+	session := Session{
+		Controller: controller, Region: region, SourceSize: image.Pt(160, 240), Commands: commands,
+		Progress: func(next Progress) { automatic = append(automatic, next.Automatic) },
+	}
+	defer session.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if !session.Run(ctx, &sessionStream{}) {
+		t.Fatal("session did not finish")
+	}
+	if len(automatic) < 3 || automatic[0] != true || automatic[1] != false || automatic[2] != false {
+		t.Fatalf("automatic progress reverted: %v", automatic)
+	}
+	if controller.Automatic {
+		t.Fatal("controller stayed in automatic mode")
+	}
+}

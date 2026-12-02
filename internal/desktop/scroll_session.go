@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"context"
+	"image"
 	"log"
 	"runtime"
 	"time"
@@ -71,7 +72,7 @@ func (v *scrollWindow) runScrollCapture(ctx context.Context, request scrollReque
 }
 
 func (v *scrollWindow) scrollStarted(prepared *scrollCapture) string {
-	v.busy, v.running, v.autoGranted, v.notice = false, true, prepared.automatic, ""
+	v.busy, v.running, v.autoGranted, v.notice = false, true, prepared.automatic || runtime.GOOS == "windows", ""
 	if prepared.screen != nil {
 		v.display = *prepared.screen
 	}
@@ -81,13 +82,55 @@ func (v *scrollWindow) scrollStarted(prepared *scrollCapture) string {
 		v.floating = true // A controller is never part of a window-only stream.
 	}
 	if v.floating && v.overlay == nil {
-		area := v.display.WorkArea
-		v.win.SetBounds(mygo.Rectangle{X: area.X + max(0, area.Width-440), Y: area.Y + 16, Width: 420, Height: 170})
+		v.win.SetBounds(floatingScrollWindowBounds(v.display, prepared.region, prepared.size))
 		v.win.ShowInactive()
 	}
 	log.Printf(brand.Name+": long screenshot selection: source=%d region=%v overlay=%t floating=%t", capture.StreamSourceType(prepared.Stream), prepared.region, v.overlay != nil, v.floating)
 	v.app.refreshTray()
 	return v.notice
+}
+
+func floatingScrollWindowBounds(display mygo.Display, region image.Rectangle, sourceSize image.Point) mygo.Rectangle {
+	const w, h, pad = 420, 170, 16
+	area := display.WorkArea
+	topRight := mygo.Rectangle{X: area.X + max(0, area.Width-w-pad), Y: area.Y + pad, Width: w, Height: h}
+	if sourceSize.X <= 0 || sourceSize.Y <= 0 || region.Empty() {
+		return topRight
+	}
+	b := display.Bounds
+	if b.Width <= 0 || b.Height <= 0 {
+		return topRight
+	}
+	sx, sy := float64(b.Width)/float64(sourceSize.X), float64(b.Height)/float64(sourceSize.Y)
+	sel := mygo.Rectangle{
+		X:      b.X + int(float64(region.Min.X)*sx),
+		Y:      b.Y + int(float64(region.Min.Y)*sy),
+		Width:  max(1, int(float64(region.Dx())*sx)),
+		Height: max(1, int(float64(region.Dy())*sy)),
+	}
+	overlaps := func(a, b mygo.Rectangle) bool {
+		return a.X < b.X+b.Width && a.X+a.Width > b.X && a.Y < b.Y+b.Height && a.Y+a.Height > b.Y
+	}
+	candidates := []mygo.Rectangle{
+		topRight,
+		{X: area.X + pad, Y: area.Y + pad, Width: w, Height: h},
+		{X: area.X + max(0, area.Width-w-pad), Y: area.Y + max(0, area.Height-h-pad), Width: w, Height: h},
+		{X: area.X + pad, Y: area.Y + max(0, area.Height-h-pad), Width: w, Height: h},
+	}
+	for _, r := range candidates {
+		if !overlaps(r, sel) {
+			return r
+		}
+	}
+	// If the selection covers the entire monitor, at least keep the floating
+	// controller off the selection's center where Windows sends wheel input.
+	center := mygo.Rectangle{X: sel.X + sel.Width/2 - 24, Y: sel.Y + sel.Height/2 - 24, Width: 48, Height: 48}
+	for _, r := range candidates {
+		if !overlaps(r, center) {
+			return r
+		}
+	}
+	return topRight
 }
 
 func (v *scrollWindow) showScrollPicture(picture editor.Picture, err error) {

@@ -370,3 +370,140 @@ func TestFixedSidebarUndoRestoresInitialViewportAndRelease(t *testing.T) {
 		t.Fatal("accepted preview changed")
 	}
 }
+
+// Simulates a Discourse-style forum thread: a narrow right timeline rail with a
+// moving scroll progress thumb and a fixed blue reply button, followed by wide
+// suggested-topic cards at the bottom of the page.
+func TestNarrowRightTimelineWithMovingScrubberAndWideBottomSection(t *testing.T) {
+	const w, h, top, bottom = 1200, 600, 24, 16
+	const body = h - top - bottom
+	const railX = 1135
+	page := image.NewRGBA(image.Rect(0, 0, w, 2400))
+	draw.Draw(page, page.Bounds(), image.White, image.Point{}, draw.Src)
+	rng := rand.New(rand.NewPCG(99, 7))
+	pen := font.Drawer{Dst: page, Src: image.Black, Face: basicfont.Face7x13}
+	// Forum posts occupy x = 40..1080 down to y = 1750.
+	for y := 30; y < 1720; y += 28 {
+		pen.Dot = fixed.P(50, y)
+		pen.DrawString(fmt.Sprintf("Post row %04d %08x %08x %08x", y, rng.Uint32(), rng.Uint32(), rng.Uint32()))
+		draw.Draw(page, image.Rect(40, y+10, 1080, y+11), image.NewUniform(color.RGBA{230, 230, 235, 255}), image.Point{}, draw.Src)
+	}
+	// Wide suggested-topics section at the bottom spans x = 40..1188.
+	cardBorder := color.RGBA{210, 212, 220, 255}
+	for y := 1780; y < 2360; y += 48 {
+		draw.Draw(page, image.Rect(40, y, 1188, y+2), image.NewUniform(cardBorder), image.Point{}, draw.Src)
+		pen.Dot = fixed.P(50, y+26)
+		pen.DrawString(fmt.Sprintf("Suggested topic %04d %08x", y, rng.Uint32()))
+		// Distinct marker inside the right-rail x band on the wide bottom section.
+		draw.Draw(page, image.Rect(1145, y+12, 1180, y+28), image.NewUniform(color.RGBA{40, 140, 80, 255}), image.Point{}, draw.Src)
+	}
+
+	replyBlue := color.RGBA{37, 99, 235, 255}
+	trackBlue := color.RGBA{186, 210, 250, 255}
+	frame := func(at int) *image.RGBA {
+		f := viewport(page, at, body, top, bottom)
+		// Only overlay the narrow right rail while forum posts are in view.
+		if at < 1300 {
+			draw.Draw(f, image.Rect(railX, top, w, h-bottom), image.White, image.Point{}, draw.Src)
+			// Vertical timeline track + moving scrubber thumb (moves DOWN as page scrolls).
+			draw.Draw(f, image.Rect(1152, top+40, 1155, top+260), image.NewUniform(trackBlue), image.Point{}, draw.Src)
+			thumbY := top + 50 + at/10
+			draw.Draw(f, image.Rect(1150, thumbY, 1157, thumbY+34), image.NewUniform(replyBlue), image.Point{}, draw.Src)
+			// Fixed floating reply button inside the stitched seam zone.
+			draw.Draw(f, image.Rect(1155, 390, 1183, 418), image.NewUniform(replyBlue), image.Point{}, draw.Src)
+		}
+		return f
+	}
+
+	s := New()
+	scrolls := []int{0, 160, 320, 480, 640, 800, 960, 1120, 1280, 1440, 1600}
+	for _, at := range scrolls {
+		out, err := s.Add(frame(at))
+		if err != nil || out.Height != h+at {
+			t.Fatalf("at %d: out=%+v err=%v", at, out, err)
+		}
+	}
+	got := s.Flatten()
+	// 1. After the first viewport (y >= h) and before the wide bottom cards (y < 1750),
+	//    the fixed blue reply button must NOT repeat anywhere in the right rail.
+	for y := h + 4; y < 1740; y++ {
+		for x := railX; x < w; x++ {
+			if got.RGBAAt(x, y) == replyBlue {
+				t.Fatalf("repeated fixed reply button leaked at (%d, %d)", x, y)
+			}
+		}
+	}
+	// 2. The wide bottom suggested-topic markers in x = 1145..1180 must be preserved.
+	greenHits := 0
+	for y := 1800; y < got.Rect.Dy()-bottom; y++ {
+		if got.RGBAAt(1160, y) == (color.RGBA{40, 140, 80, 255}) {
+			greenHits++
+		}
+	}
+	if greenHits == 0 {
+		t.Fatal("wide bottom section was erroneously erased by sidebar cleanup")
+	}
+	// 3. Preview matches Flatten pixel-for-pixel.
+	view := s.Image()
+	for _, pt := range []image.Point{{1160, 400}, {1160, 900}, {1160, 1300}, {1160, 1850}} {
+		if view.At(pt.X, pt.Y) != got.At(pt.X, pt.Y) {
+			t.Fatalf("preview differs from flatten at %v: view=%v got=%v", pt, view.At(pt.X, pt.Y), got.At(pt.X, pt.Y))
+		}
+	}
+}
+
+func TestLateAppearingRightRailBelowWideHeaderIsKeptOnce(t *testing.T) {
+	const w, h, top, bottom = 1200, 600, 24, 16
+	const body = h - top - bottom
+	const railX = 1135
+	page := image.NewRGBA(image.Rect(0, 0, w, 2200))
+	draw.Draw(page, page.Bounds(), image.White, image.Point{}, draw.Src)
+	rng := rand.New(rand.NewPCG(12, 34))
+	pen := font.Drawer{Dst: page, Src: image.Black, Face: basicfont.Face7x13}
+	// Full-width topic header at top (y = 0..240) spans into railX..w.
+	for y := 24; y < 220; y += 26 {
+		draw.Draw(page, image.Rect(40, y, 1185, y+6), image.NewUniform(color.RGBA{80, 90, 110, 255}), image.Point{}, draw.Src)
+	}
+	for y := 260; y < 2160; y += 28 {
+		pen.Dot = fixed.P(50, y)
+		pen.DrawString(fmt.Sprintf("Comment %04d %08x %08x", y, rng.Uint32(), rng.Uint32()))
+	}
+	replyBlue := color.RGBA{37, 99, 235, 255}
+	frame := func(at int) *image.RGBA {
+		f := viewport(page, at, body, top, bottom)
+		if at >= 200 {
+			draw.Draw(f, image.Rect(railX, top, w, h-bottom), image.White, image.Point{}, draw.Src)
+			draw.Draw(f, image.Rect(1155, 390, 1183, 418), image.NewUniform(replyBlue), image.Point{}, draw.Src)
+		}
+		return f
+	}
+	s := New()
+	for _, at := range []int{0, 160, 320, 480, 640, 800, 960, 1120} {
+		if _, err := s.Add(frame(at)); err != nil {
+			t.Fatalf("at %d: %v", at, err)
+		}
+	}
+	got := s.Flatten()
+	// Count distinct vertical bands containing replyBlue in the right rail:
+	// the rail may appear at most once when it first enters, never repeated 5+ times.
+	bands := 0
+	inBand := false
+	for y := 0; y < got.Rect.Dy(); y++ {
+		hit := false
+		for x := railX; x < w; x++ {
+			if got.RGBAAt(x, y) == replyBlue {
+				hit = true
+				break
+			}
+		}
+		if hit && !inBand {
+			bands++
+			inBand = true
+		} else if !hit {
+			inBand = false
+		}
+	}
+	if bands > 1 {
+		t.Fatalf("late-appearing fixed button repeated %d times (want <= 1)", bands)
+	}
+}

@@ -61,13 +61,18 @@ func OpenStream(parent context.Context, options StreamOptions) (Stream, error) {
 		return nil, err
 	}
 	s.input = input
-	if options.Automatic {
-		s.scroll = func(ctx context.Context, p image.Point) error {
-			s.commandMu.Lock()
-			defer s.commandMu.Unlock()
-			_, err := s.sendCommand(ctx, "scroll", p.X, p.Y)
-			return err
+	allowForeground := func() {
+		if cmd.Process != nil && allowSetForeground.Find() == nil {
+			allowSetForeground.Call(uintptr(cmd.Process.Pid))
 		}
+	}
+	allowForeground()
+	s.scroll = func(ctx context.Context, p image.Point) error {
+		allowForeground()
+		s.commandMu.Lock()
+		defer s.commandMu.Unlock()
+		_, err := s.sendCommand(ctx, "scroll", p.X, p.Y)
+		return err
 	}
 	return s, nil
 }

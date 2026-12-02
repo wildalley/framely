@@ -10,6 +10,7 @@ import (
 	"testing"
 	"weak"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/wildalley/framely/internal/capture"
 	"github.com/wildalley/framely/internal/portal"
@@ -143,7 +144,31 @@ func TestFloatingScrollControlsStayVisibleAndCanPauseAndResume(t *testing.T) {
 			if cmd := <-v.commands; cmd.Kind != "resume" || v.paused {
 				t.Fatal(cmd)
 			}
+			if err := tt.Click("自动滚动"); err != nil {
+				t.Fatal(err)
+			}
+			if cmd := <-v.commands; cmd.Kind != "mode" || cmd.Automatic || v.automatic || v.paused {
+				t.Fatalf("unchecking auto scroll: cmd=%+v automatic=%v paused=%v", cmd, v.automatic, v.paused)
+			}
 		}
+	}
+}
+
+func TestFloatingScrollWindowAvoidsSelectionCenter(t *testing.T) {
+	display := mygo.Display{
+		Bounds:   mygo.Rectangle{X: 0, Y: 0, Width: 1920, Height: 1080},
+		WorkArea: mygo.Rectangle{X: 0, Y: 0, Width: 1920, Height: 1040},
+	}
+	// Selection in the top-right quadrant would collide with the default top-right controller.
+	got := floatingScrollWindowBounds(display, image.Rect(1200, 20, 1900, 600), image.Pt(1920, 1080))
+	if got.X >= 1200 && got.Y < 600 {
+		t.Fatalf("floating window overlapped top-right selection: %+v", got)
+	}
+	// Full-screen selection keeps the controller off the center where wheel input lands.
+	full := floatingScrollWindowBounds(display, image.Rect(0, 0, 1920, 1080), image.Pt(1920, 1080))
+	cx, cy := 960, 540
+	if cx >= full.X && cx <= full.X+full.Width && cy >= full.Y && cy <= full.Y+full.Height {
+		t.Fatalf("floating window covered full-screen scroll center: %+v", full)
 	}
 }
 

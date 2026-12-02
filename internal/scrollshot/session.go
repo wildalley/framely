@@ -73,7 +73,11 @@ func (s *Session) processCommands() commandAction {
 			switch command.Kind {
 			case "finish":
 				return finishCapture
+			case "mode":
+				s.Controller.SetAutomatic(command.Automatic, time.Now())
+				s.publish(false)
 			case "pause":
+				s.Controller.SetAutomatic(command.Automatic, time.Now())
 				s.Controller.Pause("已暂停，可查看结果或继续截图。")
 				s.publish(false)
 			case "resume":
