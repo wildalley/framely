@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/wildalley/framely/internal/brand"
 	"github.com/wildalley/framely/internal/doc"
+	"github.com/wildalley/framely/internal/render"
 )
 
 func panelTitle(c *ui.Context, title, hint string) {
@@ -88,6 +89,12 @@ func (a *App) stylePanel(c *ui.Context, style doc.Style) {
 		hint = "编辑所选"
 	}
 	panelTitle(c, toolName(target), hint)
+	if target == doc.ToolMosaic {
+		ui.Row(c).Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "打码方式").TextColor(c.Theme().TextMuted).FontSize(12)
+			a.blurModeSegmented(c, style.Blur)
+		})
+	}
 	if target == doc.ToolRectangle {
 		a.cornerControl(c, "annotation-corners", "矩形圆角", style.CornerRatio, func(v float64, live bool) { a.changeStyle(func(s *doc.Style) { s.CornerRatio = v }, live) })
 	}
@@ -98,7 +105,7 @@ func (a *App) stylePanel(c *ui.Context, style doc.Style) {
 			}
 		})
 	}
-	if target != doc.ToolMosaic && target != doc.ToolText {
+	if target != doc.ToolMosaic && target != doc.ToolText && target != doc.ToolStep {
 		hi := 16.0
 		if target == doc.ToolHighlighter {
 			hi = 40
@@ -107,9 +114,19 @@ func (a *App) stylePanel(c *ui.Context, style doc.Style) {
 			a.changeStyle(func(s *doc.Style) { s.StrokeWidth = v }, live)
 		})
 	}
-	if target == doc.ToolText {
-		a.slider(c, "font", "字号", style.FontSize, 12, 96, "px", func(v float64, live bool) {
+	if target == doc.ToolText || target == doc.ToolStep {
+		label := "字号"
+		if target == doc.ToolStep {
+			label = "尺寸"
+		}
+		a.slider(c, "font", label, style.FontSize, 12, 96, "px", func(v float64, live bool) {
 			a.changeStyle(func(s *doc.Style) { s.FontSize = v }, live)
+		})
+	}
+	if sel != nil && sel.Type == doc.ToolStep {
+		ui.Row(c).Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "编号").TextColor(c.Theme().TextMuted).FontSize(12)
+			a.stepStepper(c, sel.Step)
 		})
 	}
 	if target != doc.ToolMosaic {
@@ -158,7 +175,7 @@ func (a *App) cornerControl(c *ui.Context, key, label string, ratio float64, set
 	ui.Row(c.Key(key + "-presets")).Gap(4).Wrap().Children(func() {
 		for _, percent := range []int{0, 10, 25, 50, 75, 100} {
 			on := math.Abs(ratio*100-float64(percent)) < 0.5
-			toggle := ui.Toggle(c.Key(fmt.Sprintf("%s-%d", key, percent)), &on, fmt.Sprintf("%d%%", percent)).Label(fmt.Sprintf("%s %d%%", label, percent)).Height(28).Padding(0, 6).Radius(6)
+			toggle := ui.Toggle(c.Key(fmt.Sprintf("%s-%d", key, percent)), &on, fmt.Sprintf("%d%%", percent)).Label(fmt.Sprintf("%s %d%%", label, percent)).Height(24).Padding(0, 6).Radius(6).FontSize(11)
 			if on {
 				toggle.Background(brand.Soft(c)).TextColor(brand.Ink(c)).Border(1, c.Theme().Accent)
 			}
@@ -170,17 +187,18 @@ func (a *App) cornerControl(c *ui.Context, key, label string, ratio float64, set
 	})
 }
 
-func (a *App) appearancePanel(c *ui.Context, style *doc.Style) {
+func (a *App) appearancePanel(c *ui.Context, style *doc.Style, maxHeight float32) {
 	theme := *c.Theme()
 	theme.ScrollbarWidth = 3
 	theme.Scrollbar = theme.Text.Alpha(.5)
-	ui.Themed(c, &theme).Width(styleWidth).Height(styleHeight - 20).Padding(8).Gap(12).Children(func() {
+	h := max(float32(190), maxHeight)
+	ui.Themed(c, &theme).Width(styleWidth).Height(h).Padding(10).Gap(8).Children(func() {
 		before := a.appearanceTab
 		ui.Tabs(c, &a.appearanceTab, "标注", "截图")
 		if before != a.appearanceTab {
 			a.finishEditing()
 		}
-		ui.Scroll(c.Key("appearance-content")).Grow(1).MinHeight(0).Gap(12).Children(func() {
+		ui.Scroll(c.Key("appearance-content")).Grow(1).MinHeight(0).Gap(8).Children(func() {
 			if a.appearanceTab == 0 {
 				if style != nil {
 					a.stylePanel(c, *style)
@@ -188,9 +206,52 @@ func (a *App) appearancePanel(c *ui.Context, style *doc.Style) {
 					ui.Text(c, "选中标注或选择绘图工具后，可在此调整样式。").TextColor(c.Theme().TextMuted)
 				}
 			} else {
-				panelTitle(c, "整张截图", "")
 				a.cornerControl(c, "image-corners", "截图圆角", a.history.ImageCornerRatio(), func(v float64, _ bool) { a.history.SetImageCornerRatio(v) })
-				ui.Text(c, "0% 为直角，100% 为最大圆角。PNG/WebP 保留透明四角，JPEG 使用白底。").FontSize(12).TextColor(c.Theme().TextMuted)
+				ui.Box(c).FillWidth().Height(1).Background(c.Theme().Border)
+				panelTitle(c, "美化导出", "复制与保存生效")
+				ui.Row(c.Key("beautify-presets")).FillWidth().Gap(5).Wrap().Children(func() {
+					t := c.Theme()
+					for _, preset := range render.BeautifyPresets {
+						c0, c1, label := render.BeautifyPalette(preset)
+						on := a.beautify.Preset == preset
+						chip := ui.Toggle(c.Key("beautify-"+string(preset)), &on, "").Height(26).Padding(0, 8).Gap(5).Radius(7).
+							AlignItems(ui.Center).Label("美化背景 " + label)
+						if on {
+							chip.Background(brand.Soft(c)).Border(1, t.Accent)
+						} else if chip.Hovered() {
+							chip.Background(t.SurfaceHover).Border(1, t.Border)
+						} else {
+							chip.Background(t.Surface).Border(1, t.Border)
+						}
+						chip.Children(func() {
+							if preset != render.BeautifyNone {
+								ui.Box(c).Size(11, 11).Radius(5.5).
+									Background(ui.RGBA(uint8((int(c0.R)+int(c1.R))/2), uint8((int(c0.G)+int(c1.G))/2), uint8((int(c0.B)+int(c1.B))/2), 1)).
+									Border(1, t.Text.Alpha(.2)).Shrink(0)
+							}
+							ink := t.Text
+							if on {
+								ink = brand.Ink(c)
+							}
+							ui.Text(c, label).FontSize(11).TextColor(ink).SingleLine()
+						})
+						if chip.Changed() {
+							a.beautify.Preset = preset
+							if a.beautify.Padding <= 0 {
+								a.beautify.Padding = 36
+							}
+						}
+					}
+				})
+				if a.beautify.Preset != render.BeautifyNone {
+					a.slider(c, "beautify-padding", "外边距", float64(a.beautify.Padding), 16, 96, "px", func(v float64, _ bool) {
+						a.beautify.Padding = int(math.Round(v))
+					})
+					a.slider(c, "beautify-radius", "卡片圆角", a.beautify.Radius, 0, 32, "px", func(v float64, _ bool) {
+						a.beautify.Radius = v
+					})
+					ui.Checkbox(c.Key("beautify-shadow"), &a.beautify.Shadow, "添加柔和阴影")
+				}
 			}
 		})
 	})

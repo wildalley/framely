@@ -37,17 +37,21 @@ var cornerPresets = []preset{{"直角", 0}, {"小圆角", .1}, {"大圆角", .3}
 // styleBarOpen reports whether the docked contextual style strip above the
 // bottom tool dock should be displayed.
 func (a *App) styleBarOpen() bool {
-	style := a.activeStyle()
-	if style == nil || a.styleHidden || a.panel == PanelStyle {
-		return false
+	if a.cropping {
+		return true
 	}
-	return a.styleTarget() != doc.ToolMosaic
+	style := a.activeStyle()
+	return style != nil && !a.styleHidden && a.panel != PanelStyle
 }
 
 // styleBar docks a slim single-row contextual inspector right above the bottom
 // dock whenever a drawing tool or selected annotation has editable style
 // properties, keeping the screenshot canvas completely unobstructed.
 func (a *App) styleBar(c *ui.Context, width float32) {
+	if a.cropping {
+		a.cropBar(c)
+		return
+	}
 	if !a.styleBarOpen() {
 		return
 	}
@@ -56,8 +60,36 @@ func (a *App) styleBar(c *ui.Context, width float32) {
 	sel := a.selectedAnnotation()
 	t := c.Theme()
 
+	if target == doc.ToolMosaic {
+		ui.Row(c.Key("properties")).Label("快捷属性").FillWidth().Height(styleBarHeight).
+			Padding(0, 10).Gap(8).AlignItems(ui.Center).
+			Background(t.Surface).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).
+			Disabled(a.busy).Children(func() {
+			ui.Text(c, "打码方式").FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(0)
+			a.blurModeSegmented(c, style.Blur)
+			ui.Spacer(c).Grow(1).MinWidth(0)
+			if sel != nil {
+				if compactIconButton(c, "quick-layer-down", iconDown, "下移一层").Clicked() {
+					a.moveLayer(-1)
+				}
+				if compactIconButton(c, "quick-layer-up", iconUp, "上移一层").Clicked() {
+					a.moveLayer(1)
+				}
+				if compactIconButton(c, "quick-delete", iconTrash, "删除 (Delete)").TextColor(t.Danger).Clicked() {
+					a.removeSelected()
+				}
+			}
+		})
+		return
+	}
+
+	compact := width < 700
+	barGap := float32(6)
+	if compact {
+		barGap = 4
+	}
 	ui.Row(c.Key("properties")).Label("快捷属性").FillWidth().Height(styleBarHeight).
-		Padding(0, 10).Gap(6).AlignItems(ui.Center).
+		Padding(0, 10).Gap(barGap).AlignItems(ui.Center).
 		Background(t.Surface).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).
 		Disabled(a.busy).Children(func() {
 		// Color palette dots with exact geometric centering.
@@ -69,8 +101,8 @@ func (a *App) styleBar(c *ui.Context, width float32) {
 
 		toolbarDivider(c, "style-div-color")
 
-		// Stroke or font size presets.
-		if target == doc.ToolText {
+		// Stroke or font/badge size presets.
+		if target == doc.ToolText || target == doc.ToolStep {
 			a.presetRow(c, "font", fontPresets, style.FontSize, func(v float64) float32 { return float32(v) / 4 }, glyphText,
 				func(v float64) { a.changeStyle(func(s *doc.Style) { s.FontSize = v }, false) })
 		} else {
@@ -82,6 +114,11 @@ func (a *App) styleBar(c *ui.Context, width float32) {
 				func(v float64) { a.changeStyle(func(s *doc.Style) { s.StrokeWidth = v }, false) })
 		}
 
+		// Step number stepper when a step badge is selected.
+		if sel != nil && sel.Type == doc.ToolStep {
+			a.stepStepper(c, sel.Step)
+		}
+
 		// Corner presets for rectangles.
 		if target == doc.ToolRectangle {
 			a.presetRow(c, "corner", cornerPresets, style.CornerRatio, func(v float64) float32 { return float32(v) }, glyphCorner,
@@ -90,8 +127,14 @@ func (a *App) styleBar(c *ui.Context, width float32) {
 
 		toolbarDivider(c, "style-div-opacity")
 
-		// Compact inline opacity slider.
-		a.inlineSlider(c, "inline-opacity", "不透明度", style.Opacity*100, 10, 100, "%", func(v float64, live bool) {
+		// Compact inline opacity slider; tightens cleanly on narrow windows so More never clips.
+		sliderW := float32(66)
+		showValue := true
+		if compact {
+			sliderW = 48
+			showValue = width >= 640
+		}
+		a.inlineSlider(c, "inline-opacity", "不透明度", style.Opacity*100, 10, 100, "%", sliderW, showValue, func(v float64, live bool) {
 			a.changeStyle(func(s *doc.Style) { s.Opacity = v / 100 }, live)
 		})
 
@@ -123,6 +166,71 @@ func (a *App) styleBar(c *ui.Context, width float32) {
 		if more.Clicked() {
 			a.appearanceTab = 0
 			a.togglePanel(PanelStyle)
+		}
+	})
+}
+
+func (a *App) blurModeSegmented(c *ui.Context, blur bool) {
+	t := c.Theme()
+	ui.Row(c.Key("mosaic-mode")).Height(26).Gap(2).Padding(2).Radius(7).Shrink(0).
+		Background(t.Background).Border(1, t.Border).Children(func() {
+		for _, opt := range []struct {
+			key   string
+			label string
+			blur  bool
+		}{{"mosaic-pixel", "像素马赛克", false}, {"mosaic-blur", "高斯模糊", true}} {
+			on := blur == opt.blur
+			b := ui.Toggle(c.Key(opt.key), &on, opt.label).Height(20).Padding(0, 9).Radius(5).FontSize(11).
+				Border(0, ui.Transparent).Shrink(0).Label(opt.label)
+			if on {
+				b.Background(brand.Soft(c)).TextColor(brand.Ink(c)).Border(1, brand.Ink(c).Alpha(.18))
+			} else if b.Hovered() {
+				b.Background(t.SurfaceHover)
+			} else {
+				b.Background(ui.Transparent).TextColor(t.TextMuted)
+			}
+			if b.Changed() {
+				nextBlur := opt.blur
+				if nextBlur {
+					a.ensureBlur()
+				} else {
+					a.ensureMosaic()
+				}
+				a.changeStyle(func(s *doc.Style) { s.Blur = nextBlur }, false)
+			}
+		}
+	})
+}
+
+func (a *App) adjustStepNumber(delta int) {
+	list := a.history.Present()
+	i := doc.IndexOf(list, a.selected)
+	if i < 0 || list[i].Type != doc.ToolStep {
+		return
+	}
+	nextNum := max(1, min(999, list[i].Step+delta))
+	if nextNum == list[i].Step {
+		return
+	}
+	an := list[i].Clone()
+	an.Step = nextNum
+	a.history.Commit(doc.Replace(list, i, an))
+}
+
+func (a *App) stepStepper(c *ui.Context, step int) {
+	t := c.Theme()
+	ui.Row(c.Key("step-number")).Height(26).Gap(2).Padding(2).Radius(7).AlignItems(ui.Center).Shrink(0).
+		Background(t.Background).Border(1, t.Border).Children(func() {
+		dec := ui.Button(c.Key("step-dec"), "−").Size(20, 20).Padding(0).Radius(5).FontSize(12).Center().Shrink(0).
+			Border(0, ui.Transparent).Disabled(step <= 1).Label("减小序号")
+		if dec.Clicked() {
+			a.adjustStepNumber(-1)
+		}
+		ui.Textf(c, "#%d", max(1, step)).FontFeatures("tnum").FontSize(11).FontWeight(600).Padding(0, 4).SingleLine().Shrink(0)
+		inc := ui.Button(c.Key("step-inc"), "+").Size(20, 20).Padding(0).Radius(5).FontSize(12).Center().Shrink(0).
+			Border(0, ui.Transparent).Disabled(step >= 999).Label("增大序号")
+		if inc.Clicked() {
+			a.adjustStepNumber(1)
 		}
 	})
 }
@@ -161,10 +269,10 @@ func drawSliderTrack(p *ui.Painter, r ui.Rect, frac float32, trackH, thumbR floa
 	p.StrokePath(knob, 2, t.Accent)
 }
 
-func (a *App) inlineSlider(c *ui.Context, key, label string, value, lo, hi float64, suffix string, set func(v float64, live bool)) {
+func (a *App) inlineSlider(c *ui.Context, key, label string, value, lo, hi float64, suffix string, sliderW float32, showValue bool, set func(v float64, live bool)) {
 	ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
 		v := value
-		s := ui.SliderBase(c.Key(key), &v, lo, hi).Step(1).Label(label).Tooltip(label).Width(66).Height(22).Padding(0, 6)
+		s := ui.SliderBase(c.Key(key), &v, lo, hi).Step(1).Label(label).Tooltip(label).Width(sliderW).Height(22).Padding(0, 6)
 		hovered := s.Hovered() || s.Dragging()
 		s.Draw(func(p *ui.Painter, r ui.Rect) {
 			frac := float32(clamp((v-lo)/(hi-lo), 0, 1))
@@ -186,7 +294,9 @@ func (a *App) inlineSlider(c *ui.Context, key, label string, value, lo, hi float
 			a.slidingKey = ""
 			a.history.End()
 		}
-		ui.Textf(c, "%d%s", int(math.Round(value)), suffix).FontFeatures("tnum").FontSize(11).TextColor(c.Theme().TextMuted).Width(34).SingleLine().Shrink(0)
+		if showValue {
+			ui.Textf(c, "%d%s", int(math.Round(value)), suffix).FontFeatures("tnum").FontSize(11).TextColor(c.Theme().TextMuted).Width(34).SingleLine().Shrink(0)
+		}
 	})
 }
 

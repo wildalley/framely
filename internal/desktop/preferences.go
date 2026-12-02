@@ -350,6 +350,24 @@ func (v *settingsWindow) view(c *ui.Context) {
 							v.themeCard(c, "theme-graphite", config.ThemeGraphite, "极致石墨灰", "无彩色黑白高对比工具风", graphiteSwatches)
 						})
 					})
+					settingCard(c, func() {
+						ui.Text(c, "截图保存位置").FontWeight(600)
+						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+							dir := v.draft.SaveDir
+							if dir == "" {
+								dir = "每次保存时询问（默认）"
+							}
+							ui.Text(c, dir).FontSize(12).MaxLines(2).Grow(1).MinWidth(0).Tooltip(dir).Selectable()
+							if ui.Button(c.Key("save-dir"), "更改…").Disabled(v.saving).Clicked() {
+								v.chooseSaveDir()
+							}
+							if v.draft.SaveDir != "" && ui.Button(c.Key("save-dir-clear"), "恢复询问").Disabled(v.saving).Clicked() {
+								v.draft.SaveDir = ""
+							}
+						})
+						v.fieldError(c, "saveDir")
+						ui.Text(c, "设置后，图片窗口按 Ctrl+S 可一键直存；仍可在保存菜单中选择「另存为…」。").FontSize(11).TextColor(t.TextMuted)
+					})
 					ui.Text(c, brand.Name+" "+brand.ChineseName+" "+Version+" · MyGo").FontSize(12).TextColor(t.TextMuted)
 				} else if v.tab == 2 {
 					sectionHeading(c, "录屏与 GIF", "区域录制为 MP4（30/60 fps），结束后可直接截取片段导出 GIF。")
@@ -570,7 +588,7 @@ func (v *settingsWindow) updateFieldErrors() {
 	if v.fieldErrors == nil {
 		v.fieldErrors = map[string]string{}
 	}
-	for _, field := range []string{"recordDir", "translateBaseURL", "captureShortcut", "scrollShortcut", "recordShortcut"} {
+	for _, field := range []string{"recordDir", "saveDir", "translateBaseURL", "captureShortcut", "scrollShortcut", "recordShortcut"} {
 		delete(v.fieldErrors, field)
 	}
 	for _, issue := range v.draft.ValidationErrors() {
@@ -589,6 +607,8 @@ func (v *settingsWindow) showValidationErrors(err error) {
 		switch issue.Field {
 		case "recordDir":
 			v.tab = 2
+		case "saveDir":
+			v.tab = 1
 		case "translateBaseURL":
 			v.tab = 4
 		default:
@@ -601,7 +621,7 @@ func (v *settingsWindow) showValidationErrors(err error) {
 
 func (v *settingsWindow) fieldError(c *ui.Context, field string) {
 	if message := v.fieldErrors[field]; message != "" {
-		label := map[string]string{"recordDir": "录屏保存位置错误", "translateBaseURL": "接口地址错误", "captureShortcut": "截图快捷键错误", "scrollShortcut": "长截图快捷键错误", "recordShortcut": "录屏快捷键错误", "translateModel": "模型名称错误", "translateID": "翻译服务 ID 错误", "translateKey": "翻译密钥错误", "offlineModel": "离线模型错误"}[field]
+		label := map[string]string{"recordDir": "录屏保存位置错误", "saveDir": "截图保存位置错误", "translateBaseURL": "接口地址错误", "captureShortcut": "截图快捷键错误", "scrollShortcut": "长截图快捷键错误", "recordShortcut": "录屏快捷键错误", "translateModel": "模型名称错误", "translateID": "翻译服务 ID 错误", "translateKey": "翻译密钥错误", "offlineModel": "离线模型错误"}[field]
 		ui.Text(c.Key("error-"+field), message).Label(label).FontSize(12).TextColor(c.Theme().Danger).FillWidth().Selectable()
 	}
 }
@@ -694,6 +714,21 @@ func (v *settingsWindow) chooseRecordDir() {
 				v.notice = "选择文件夹失败：" + err.Error()
 			} else if len(paths) > 0 {
 				v.draft.RecordDir = paths[0]
+				v.notice = "点击“保存设置”后生效。"
+			}
+		})
+	})
+}
+
+func (v *settingsWindow) chooseSaveDir() {
+	current := v.draft.SaveDir
+	v.app.worker(func() {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: v.win, Title: "选择截图默认保存位置", DefaultPath: current, Directory: true, CreateDirectories: true})
+		v.later(func() {
+			if err != nil {
+				v.notice = "选择文件夹失败：" + err.Error()
+			} else if len(paths) > 0 {
+				v.draft.SaveDir = paths[0]
 				v.notice = "点击“保存设置”后生效。"
 			}
 		})

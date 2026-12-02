@@ -10,8 +10,12 @@ import (
 	"github.com/wildalley/framely/internal/render"
 )
 
-func (a *App) recognize(region bool) {
-	if a.closed || a.busy || a.ocrRunning || a.image == nil || (a.OnOCRResult == nil && a.OnOCRStart == nil) {
+func (a *App) recognize(region bool) { a.recognizeWith(region, false) }
+
+func (a *App) recognizeTable(region bool) { a.recognizeWith(region, true) }
+
+func (a *App) recognizeWith(region, asTable bool) {
+	if a.closed || a.busy || a.ocrRunning || a.image == nil || (a.OnOCRResult == nil && a.OnOCRStart == nil && a.OnOCRTableStart == nil) {
 		return
 	}
 	a.finishEditing()
@@ -38,7 +42,9 @@ func (a *App) recognize(region bool) {
 		var complete func(ocr.Result, error)
 		if err == nil {
 			a.later(func() {
-				if a.OnOCRStart != nil {
+				if asTable && a.OnOCRTableStart != nil {
+					progress, complete = a.OnOCRTableStart(cancel)
+				} else if a.OnOCRStart != nil {
 					progress, complete = a.OnOCRStart(cancel)
 				}
 			})

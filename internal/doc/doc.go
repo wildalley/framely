@@ -22,11 +22,12 @@ const (
 	ToolHighlighter   Tool = "highlighter"
 	ToolAreaHighlight Tool = "area-highlight"
 	ToolText          Tool = "text"
+	ToolStep          Tool = "step"
 	ToolMosaic        Tool = "mosaic"
 )
 
 // DrawTools are the tools that create annotations, in toolbar order.
-var DrawTools = []Tool{ToolRectangle, ToolEllipse, ToolArrow, ToolPen, ToolHighlighter, ToolAreaHighlight, ToolText, ToolMosaic}
+var DrawTools = []Tool{ToolRectangle, ToolEllipse, ToolArrow, ToolPen, ToolHighlighter, ToolAreaHighlight, ToolText, ToolStep, ToolMosaic}
 
 // Freehand reports whether the tool records a stroke of points.
 func (t Tool) Freehand() bool { return t == ToolPen || t == ToolHighlighter }
@@ -56,12 +57,14 @@ type Annotation struct {
 	EndY        *float64 `json:"endY,omitempty"`
 	Points      []Point  `json:"points,omitempty"`
 	Text        *string  `json:"text,omitempty"`
+	Step        int      `json:"step,omitempty"`
 	Color       string   `json:"color"`
 	Fill        string   `json:"fill"`
 	StrokeWidth float64  `json:"strokeWidth"`
 	Opacity     float64  `json:"opacity"`
 	FontSize    float64  `json:"fontSize"`
 	CornerRatio *float64 `json:"cornerRatio,omitempty"`
+	Blur        bool     `json:"blur,omitempty"`
 }
 
 // Style is the editable look of an annotation, kept per tool so each tool
@@ -72,6 +75,7 @@ type Style struct {
 	Opacity     float64
 	FontSize    float64
 	CornerRatio float64
+	Blur        bool
 }
 
 // Colors are the swatches of the style panel.
@@ -98,20 +102,47 @@ func (a *Annotation) Style() Style {
 	if half := math.Min(math.Abs(a.Width), math.Abs(a.Height)) / 2; a.Type == ToolRectangle && half > 0 {
 		ratio = a.CornerRadius() / half
 	}
-	return Style{Color: a.Color, StrokeWidth: a.StrokeWidth, Opacity: a.Opacity, FontSize: a.FontSize, CornerRatio: ratio}
+	return Style{Color: a.Color, StrokeWidth: a.StrokeWidth, Opacity: a.Opacity, FontSize: a.FontSize, CornerRatio: ratio, Blur: a.Blur}
 }
 
 // SetStyle replaces the annotation's look. Mosaics stay opaque: their
 // pixelation is what hides the image, and a project with a translucent
 // mosaic is rejected on load.
 func (a *Annotation) SetStyle(s Style) {
+	oldFont := a.FontSize
 	a.Color, a.StrokeWidth, a.Opacity, a.FontSize = s.Color, s.StrokeWidth, s.Opacity, s.FontSize
 	if a.Type == ToolRectangle {
 		a.CornerRatio = ptr(ClampCornerRatio(s.CornerRatio))
 	}
+	if a.Type == ToolStep {
+		oldD := StepDiameter(oldFont)
+		newD := StepDiameter(s.FontSize)
+		if oldFont > 0 && oldD != newD {
+			a.X += (oldD - newD) / 2
+			a.Y += (oldD - newD) / 2
+		}
+		a.Width, a.Height = newD, newD
+	}
 	if a.Type == ToolMosaic {
 		a.Opacity = 1
+		a.Blur = s.Blur
 	}
+}
+
+// StepDiameter returns the pixel diameter of a numbered step badge for fontSize.
+func StepDiameter(fontSize float64) float64 {
+	return math.Max(22, fontSize*1.25)
+}
+
+// NextStep returns the next sequential step number (1 + max existing step).
+func NextStep(list []Annotation) int {
+	highest := 0
+	for i := range list {
+		if list[i].Type == ToolStep && list[i].Step > highest {
+			highest = list[i].Step
+		}
+	}
+	return highest + 1
 }
 
 // ClampCornerRatio keeps the proportion finite: 0 is square, 1 is a pill.
@@ -147,6 +178,10 @@ func New(t Tool, p Point, s Style) Annotation {
 	case t == ToolText:
 		a.Text = ptr(DefaultText)
 		a.Width, a.Height = 180, a.FontSize*1.5
+	case t == ToolStep:
+		a.Step = 1
+		d := StepDiameter(a.FontSize)
+		a.X, a.Y, a.Width, a.Height = p.X-d/2, p.Y-d/2, d, d
 	}
 	return a
 }
@@ -278,6 +313,9 @@ func (a *Annotation) Bounds() Rect {
 		return Rect{a.X, a.Y,
 			math.Max(a.Width, float64(longest)*a.FontSize),
 			math.Max(a.Height, float64(len(lines))*a.FontSize*LineHeight)}
+	case a.Type == ToolStep:
+		d := StepDiameter(a.FontSize)
+		return Rect{a.X, a.Y, d, d}
 	}
 	return Rect{a.X, a.Y, math.Max(MinSize, a.Width), math.Max(MinSize, a.Height)}
 }
@@ -356,6 +394,11 @@ func (a Annotation) Resized(h Handle, dx, dy float64) Annotation {
 		}
 	case a.Type == ToolText:
 		n.FontSize = math.Max(12, a.FontSize*(n.Height/math.Max(MinSize, orig.H)))
+	case a.Type == ToolStep:
+		side := math.Max(22, math.Max(n.Width, n.Height))
+		n.FontSize = math.Max(12, math.Min(96, side/1.25))
+		d := StepDiameter(n.FontSize)
+		n.Width, n.Height = d, d
 	}
 	return n
 }
@@ -363,7 +406,7 @@ func (a Annotation) Resized(h Handle, dx, dy float64) Annotation {
 // TooSmall reports whether a just-drawn annotation is a stray click rather
 // than a shape, and should be dropped.
 func (a *Annotation) TooSmall() bool {
-	return a.Type != ToolText && math.Abs(a.Width) < MinSize && math.Abs(a.Height) < MinSize && len(a.Points) < 2
+	return a.Type != ToolText && a.Type != ToolStep && math.Abs(a.Width) < MinSize && math.Abs(a.Height) < MinSize && len(a.Points) < 2
 }
 
 // HitTest returns the index of the topmost annotation at p, or -1. tolerance
@@ -409,6 +452,10 @@ func (a *Annotation) Hit(p Point, tolerance float64) bool {
 	case ToolText:
 		b := a.Bounds()
 		return b.Contains(p)
+	case ToolStep:
+		b := a.Bounds()
+		r := b.W / 2
+		return math.Hypot(p.X-(b.X+r), p.Y-(b.Y+r)) <= r+tolerance
 	}
 	return false
 }
@@ -429,7 +476,8 @@ func Equal(a, b []Annotation) bool {
 		return x.ID == y.ID && x.Type == y.Type && x.X == y.X && x.Y == y.Y &&
 			x.Width == y.Width && x.Height == y.Height &&
 			eqPtr(x.EndX, y.EndX) && eqPtr(x.EndY, y.EndY) && eqPtr(x.Text, y.Text) &&
-			eqPtr(x.CornerRatio, y.CornerRatio) &&
+			x.Step == y.Step &&
+			eqPtr(x.CornerRatio, y.CornerRatio) && x.Blur == y.Blur &&
 			x.Color == y.Color && x.Fill == y.Fill && x.StrokeWidth == y.StrokeWidth &&
 			x.Opacity == y.Opacity && x.FontSize == y.FontSize && slices.Equal(x.Points, y.Points)
 	})

@@ -10,6 +10,7 @@ import (
 	"math"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/wildalley/framely/internal/doc"
@@ -20,7 +21,9 @@ type Scene struct {
 	Image *ui.Bitmap
 	// Mosaic is the image pixelated, nil while it is not ready: mosaics
 	// then draw as opaque blocks, so nothing under them ever shows.
-	Mosaic      *ui.Bitmap
+	Mosaic *ui.Bitmap
+	// Blur is a Gaussian-blurred version of the image for smooth redaction.
+	Blur        *ui.Bitmap
 	Width       int
 	Height      int
 	Annotations []doc.Annotation
@@ -127,18 +130,24 @@ func drawAnnotation(p *ui.Painter, s *Scene, a *doc.Annotation) {
 		p.StrokePath(path, width, stroke)
 	case doc.ToolText:
 		DrawText(p, a, a.TextValue())
+	case doc.ToolStep:
+		drawStep(p, a)
 	case doc.ToolMosaic:
 		n := a.Normalized()
 		if n.Width <= 0 || n.Height <= 0 {
 			return
 		}
 		box := ui.Rect{X: f(n.X), Y: f(n.Y), W: f(n.Width), H: f(n.Height)}
-		if s.Mosaic == nil {
+		source := s.Mosaic
+		if a.Blur {
+			source = s.Blur
+		}
+		if source == nil {
 			p.Fill(box, ui.RGBA(0x20, 0x23, 0x26, 1), 0)
 			return
 		}
 		p.Clip(box, 3, func() {
-			p.Image(s.Mosaic, ui.Rect{W: float32(s.Width), H: float32(s.Height)}, ui.FillBox)
+			p.Image(source, ui.Rect{W: float32(s.Width), H: float32(s.Height)}, ui.FillBox)
 		})
 	}
 }
@@ -157,6 +166,34 @@ func DrawText(p *ui.Painter, a *doc.Annotation, text string) {
 		}
 		p.RichText(f(a.X), f(a.Y+float64(i)*a.FontSize*doc.LineHeight), 0, TextSpan(a, line))
 	}
+}
+
+func drawStep(p *ui.Painter, a *doc.Annotation) {
+	d := doc.StepDiameter(a.FontSize)
+	cx, cy, r := f(a.X+d/2), f(a.Y+d/2), f(d/2)
+	fill := Color(a.Color, a.Opacity)
+	p.FillPath((&ui.Path{}).Circle(cx, cy+f(math.Max(1, d*0.04)), r), ui.RGBA(0, 0, 0, float32(0.18*a.Opacity)))
+	circle := (&ui.Path{}).Circle(cx, cy, r)
+	p.FillPath(circle, fill)
+	ring := ui.RGBA(255, 255, 255, float32(0.92*a.Opacity))
+	if strings.EqualFold(a.Color, "#ffffff") {
+		ring = ui.RGBA(0x17, 0x17, 0x17, float32(0.28*a.Opacity))
+	}
+	p.StrokePath(circle, f(math.Max(1.5, d*0.06)), ring)
+	label := strconv.Itoa(max(1, a.Step))
+	size := d * 0.54
+	if len(label) == 2 {
+		size = d * 0.44
+	} else if len(label) >= 3 {
+		size = d * 0.35
+	}
+	textColor := ui.RGBA(255, 255, 255, float32(a.Opacity))
+	if strings.EqualFold(a.Color, "#ffffff") || strings.EqualFold(a.Color, "#f2c94c") {
+		textColor = ui.RGBA(0x17, 0x17, 0x17, float32(a.Opacity))
+	}
+	span := ui.Span{Text: label, Font: TextFont, Size: f(size), Weight: 700, Features: "tnum", Color: textColor}
+	tw, th := p.MeasureText(0, span)
+	p.RichText(cx-tw/2, cy-th/2, 0, span)
 }
 
 // kappa places the control points of a cubic Bézier quarter circle.
@@ -344,6 +381,102 @@ func Pixelate(img *image.RGBA) *image.RGBA {
 		}
 	}
 	return out
+}
+
+// Blur produces a strong Gaussian-like blurred copy of img for smooth privacy
+// redaction using 3 separable box-blur passes on a downsampled buffer.
+func Blur(img *image.RGBA) *image.RGBA {
+	if img == nil || img.Bounds().Empty() {
+		return nil
+	}
+	b := img.Bounds()
+	srcW, srcH := b.Dx(), b.Dy()
+	scale := 1
+	if srcW >= 128 && srcH >= 128 {
+		scale = 2
+	}
+	if srcW >= 1600 && srcH >= 1600 {
+		scale = 4
+	}
+	w, h := max(1, (srcW+scale-1)/scale), max(1, (srcH+scale-1)/scale)
+	bufA := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := range h {
+		sy := min(srcH-1, y*scale+scale/2)
+		srcRow := img.Pix[sy*img.Stride:]
+		dstRow := bufA.Pix[y*bufA.Stride:]
+		for x := range w {
+			sx := min(srcW-1, x*scale+scale/2)
+			copy(dstRow[x*4:x*4+4], srcRow[sx*4:sx*4+4])
+		}
+	}
+	radius := max(4, min(20, int(math.Round(float64(min(w, h))/36))))
+	bufB := image.NewRGBA(image.Rect(0, 0, w, h))
+	for range 3 {
+		boxBlurH(bufA, bufB, radius)
+		boxBlurV(bufB, bufA, radius)
+	}
+	return bufA
+}
+
+func boxBlurH(src, dst *image.RGBA, r int) {
+	w, h := src.Rect.Dx(), src.Rect.Dy()
+	span := uint32(r*2 + 1)
+	for y := range h {
+		sRow := src.Pix[y*src.Stride:]
+		dRow := dst.Pix[y*dst.Stride:]
+		var sr, sg, sb, sa uint32
+		for i := -r; i <= r; i++ {
+			x := max(0, min(w-1, i))
+			p := sRow[x*4 : x*4+4]
+			sr += uint32(p[0])
+			sg += uint32(p[1])
+			sb += uint32(p[2])
+			sa += uint32(p[3])
+		}
+		for x := range w {
+			d := dRow[x*4 : x*4+4]
+			d[0], d[1], d[2], d[3] = uint8(sr/span), uint8(sg/span), uint8(sb/span), uint8(sa/span)
+			remX := max(0, x-r)
+			addX := min(w-1, x+r+1)
+			pr := sRow[remX*4 : remX*4+4]
+			pa := sRow[addX*4 : addX*4+4]
+			sr = sr - uint32(pr[0]) + uint32(pa[0])
+			sg = sg - uint32(pr[1]) + uint32(pa[1])
+			sb = sb - uint32(pr[2]) + uint32(pa[2])
+			sa = sa - uint32(pr[3]) + uint32(pa[3])
+		}
+	}
+}
+
+func boxBlurV(src, dst *image.RGBA, r int) {
+	w, h := src.Rect.Dx(), src.Rect.Dy()
+	span := uint32(r*2 + 1)
+	for x := range w {
+		var sr, sg, sb, sa uint32
+		for i := -r; i <= r; i++ {
+			y := max(0, min(h-1, i))
+			off := y*src.Stride + x*4
+			sr += uint32(src.Pix[off])
+			sg += uint32(src.Pix[off+1])
+			sb += uint32(src.Pix[off+2])
+			sa += uint32(src.Pix[off+3])
+		}
+		for y := range h {
+			doff := y*dst.Stride + x*4
+			dst.Pix[doff] = uint8(sr / span)
+			dst.Pix[doff+1] = uint8(sg / span)
+			dst.Pix[doff+2] = uint8(sb / span)
+			dst.Pix[doff+3] = uint8(sa / span)
+			remY := max(0, y-r)
+			addY := min(h-1, y+r+1)
+			ro := remY*src.Stride + x*4
+			ao := addY*src.Stride + x*4
+			sr = sr - uint32(src.Pix[ro]) + uint32(src.Pix[ao])
+			sg = sg - uint32(src.Pix[ro+1]) + uint32(src.Pix[ao+1])
+			sb = sb - uint32(src.Pix[ro+2]) + uint32(src.Pix[ao+2])
+			sa = sa - uint32(src.Pix[ro+3]) + uint32(src.Pix[ao+3])
+		}
+	}
 }
 
 // ToRGBA returns img as *image.RGBA, converting it only when it is not one.

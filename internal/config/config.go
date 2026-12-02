@@ -33,6 +33,9 @@ type Config struct {
 	// RecordDir is where recordings and their GIFs are saved without asking;
 	// empty means the system Videos folder's Framely subfolder.
 	RecordDir string `json:"recordDir,omitempty"`
+	// SaveDir is where quick-saved screenshots are written without a save dialog;
+	// empty asks where to save each time.
+	SaveDir string `json:"saveDir,omitempty"`
 	// AskRecordPath shows a save dialog for every recording and GIF instead.
 	AskRecordPath bool `json:"askRecordPath,omitempty"`
 	// TranslateProvider is the translation service, empty for none. Its
@@ -100,6 +103,10 @@ func Load() (c Config, repaired bool) {
 		c.RecordDir = ""
 		repaired = true
 	}
+	if c.SaveDir != "" && !filepath.IsAbs(c.SaveDir) {
+		c.SaveDir = ""
+		repaired = true
+	}
 	normalizedTheme := NormalizeTheme(c.Theme)
 	if c.Theme != "" && c.Theme != normalizedTheme {
 		repaired = true
@@ -135,6 +142,9 @@ func (c Config) ValidationErrors() []ValidationError {
 	var issues []ValidationError
 	if c.RecordDir != "" && !filepath.IsAbs(c.RecordDir) {
 		issues = append(issues, ValidationError{"recordDir", errors.New("录屏保存位置必须是完整路径")})
+	}
+	if c.SaveDir != "" && !filepath.IsAbs(c.SaveDir) {
+		issues = append(issues, ValidationError{"saveDir", errors.New("截图默认保存位置必须是完整路径")})
 	}
 	if c.TranslateProvider == "openai" && c.TranslateBaseURL != "" {
 		if err := translationurl.Validate(c.TranslateBaseURL); err != nil {

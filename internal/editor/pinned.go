@@ -30,6 +30,7 @@ func (a *App) pinnedView(c *ui.Context) {
 	scene := &render.Scene{
 		Image:       a.bitmap,
 		Mosaic:      a.mosaic,
+		Blur:        a.blur,
 		Width:       a.image.Width,
 		Height:      a.image.Height,
 		Annotations: list,
@@ -46,6 +47,14 @@ func (a *App) pinnedView(c *ui.Context) {
 			}
 		case ui.InputScroll:
 			if ev.DY != 0 {
+				if ev.Mods&(ui.Cmd|ui.Alt) != 0 {
+					step := 0.05
+					if ev.DY > 0 {
+						step = -0.05
+					}
+					a.SetPinOpacity(a.pinOpacity + step)
+					return true
+				}
 				if ev.DY < 0 {
 					a.setZoom(a.displayZoom * 1.1)
 				} else {
@@ -70,12 +79,12 @@ func (a *App) pinnedView(c *ui.Context) {
 	})
 	root.Children(func() {
 		if (root.Hovered() || root.FocusWithin()) && ww >= capsuleMinWidth && wh >= 48 {
-			a.pinCapsule(c)
+			a.pinCapsule(c, ww)
 		}
 	})
 }
 
-func (a *App) pinCapsule(c *ui.Context) {
+func (a *App) pinCapsule(c *ui.Context, ww float32) {
 	t := c.Theme()
 	ui.Row(c.Key("pin-capsule")).Role(ui.RoleToolbar).FocusGroup(ui.Horizontal).Label("钉图操作").
 		Absolute().Bottom(8).Left(0).Right(0).Margin(0, 0).Justify(ui.Center).PassThrough().Children(func() {
@@ -91,7 +100,7 @@ func (a *App) pinCapsule(c *ui.Context) {
 				zoom := ui.Button(c.Key("pin-zoom"), fmt.Sprintf("%d%%", int(math.Round(a.displayZoom*100)))).
 					Height(32).Padding(0, 6).Radius(16).FontSize(12).FontFeatures("tnum").
 					Border(0, ui.Transparent).
-					Label("缩放到 100%").Tooltip("滚轮缩放；点击回到 100%")
+					Label("缩放到 100%").Tooltip("滚轮缩放 · " + commandKey() + "/Alt+滚轮调不透明度 · 点击回到 100%")
 				bg := ui.Transparent
 				if zoom.Pressed() {
 					bg = t.SurfacePressed
@@ -100,6 +109,21 @@ func (a *App) pinCapsule(c *ui.Context) {
 				}
 				if zoom.Background(bg).Clicked() {
 					a.setZoom(1)
+				}
+				if a.pinOpacity < 0.995 && ww >= 210 {
+					op := ui.Button(c.Key("pin-opacity"), fmt.Sprintf("透 %d%%", int(math.Round(a.pinOpacity*100)))).
+						Height(32).Padding(0, 6).Radius(16).FontSize(11).FontFeatures("tnum").
+						TextColor(t.TextMuted).Border(0, ui.Transparent).
+						Label("恢复不透明度").Tooltip("点击恢复 100% 不透明度")
+					obg := ui.Transparent
+					if op.Pressed() {
+						obg = t.SurfacePressed
+					} else if op.Hovered() {
+						obg = t.SurfaceHover
+					}
+					if op.Background(obg).Clicked() {
+						a.SetPinOpacity(1)
+					}
 				}
 				if iconButton(c, "pin-close", iconClose, "关闭图片", false).Radius(16).Clicked() {
 					a.Close()
@@ -120,6 +144,43 @@ func (a *App) imageOffset(w, h int) (int, int) {
 	return max(0, (w-iw)/2), max(0, (h-dockH-ih)/2)
 }
 
+// SetPinOpacity sets the pinned window's opacity in [0.20, 1.0].
+func (a *App) SetPinOpacity(v float64) {
+	if a.closed {
+		return
+	}
+	a.pinOpacity = math.Round(clamp(v, 0.20, 1.0)*100) / 100
+	if a.win != nil && a.pinned {
+		a.win.SetOpacity(a.pinOpacity)
+	}
+}
+
+// PinOpacity reports the current pinned window opacity.
+func (a *App) PinOpacity() float64 { return a.pinOpacity }
+
+// ClickThrough reports whether this pinned image passes pointer events through.
+func (a *App) ClickThrough() bool { return a.pinned && a.clickThrough }
+
+// SetClickThrough toggles mouse pass-through for a pinned image.
+func (a *App) SetClickThrough(on bool) {
+	if a.closed || !a.pinned {
+		return
+	}
+	if a.clickThrough == on {
+		return
+	}
+	a.clickThrough = on
+	if a.win != nil {
+		a.win.SetIgnoreMouseEvents(on)
+	}
+	if on {
+		a.toast("已开启鼠标穿透，可从托盘菜单取消")
+	}
+	if a.OnPinState != nil {
+		a.OnPinState()
+	}
+}
+
 // TogglePin pins the image above other windows without chrome, or brings
 // back the editor, keeping the image where it is on screen.
 func (a *App) TogglePin() {
@@ -131,12 +192,28 @@ func (a *App) TogglePin() {
 	w, h := a.wantedSize()
 	ox, oy := a.imageOffset(w, h)
 	a.pinned = !a.pinned
+	a.panX, a.panY, a.panning = 0, 0, false
 	if a.pinned {
+		a.userZoomed = false
 		a.selected, a.tool, a.panel = "", doc.ToolSelect, PanelNone
 		a.win.SetMinimumSize(pinMinSize, pinMinSize)
+		if a.pinOpacity < 1 {
+			a.win.SetOpacity(a.pinOpacity)
+		}
+	} else {
+		if a.clickThrough {
+			a.clickThrough = false
+			a.win.SetIgnoreMouseEvents(false)
+		}
+		if a.pinOpacity < 1 {
+			a.win.SetOpacity(1)
+		}
 	}
 	a.win.SetAlwaysOnTop(a.pinned)
 	a.fitWindow(false)
+	if a.OnPinState != nil {
+		a.OnPinState()
+	}
 	if a.pinned {
 		a.win.SetPosition(x+ox, y+oy)
 		return

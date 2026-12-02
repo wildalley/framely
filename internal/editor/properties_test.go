@@ -13,6 +13,7 @@ import (
 	"github.com/wildalley/framely/internal/brand"
 	"github.com/wildalley/framely/internal/config"
 	"github.com/wildalley/framely/internal/doc"
+	"github.com/wildalley/framely/internal/render"
 )
 
 func rectangleApp() *App {
@@ -207,5 +208,87 @@ func TestRenderEditorRedesignSnapshots(t *testing.T) {
 		}
 		_ = f.Close()
 		a.release()
+	}
+}
+
+func TestStepToolStampsSequentialBadgesAndRenumberUndo(t *testing.T) {
+	a, _ := textApp()
+	defer a.release()
+	tt := ui.NewTester(a.view, 900, 640)
+	if err := tt.Click("序号 (N)"); err != nil {
+		t.Fatal(err)
+	}
+	if a.tool != doc.ToolStep {
+		t.Fatalf("tool = %s, want step", a.tool)
+	}
+	canvas, ok := tt.Find("图片画布")
+	if !ok {
+		t.Fatal("canvas not found")
+	}
+	for i := range 3 {
+		tt.ClickAt(canvas.X+40+float32(i)*50, canvas.Y+50)
+	}
+	if a.tool != doc.ToolStep {
+		t.Fatalf("step tool exited after stamping: %s", a.tool)
+	}
+	list := a.history.Present()
+	if len(list) != 4 || list[1].Step != 1 || list[2].Step != 2 || list[3].Step != 3 {
+		t.Fatalf("stamped steps = %+v", list)
+	}
+	a.setTool(doc.ToolSelect)
+	a.selected = list[2].ID
+	tt.Frame()
+	if err := tt.Click("增大序号"); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.history.Present()[2].Step; got != 3 {
+		t.Fatalf("step after increment = %d, want 3", got)
+	}
+	a.undo()
+	if got := a.history.Present()[2].Step; got != 2 {
+		t.Fatalf("step after undo = %d, want 2", got)
+	}
+	// Ctrl+D duplicates the selected step with the next sequential number.
+	tt.Key(ui.Cmd, ui.KeyD)
+	list = a.history.Present()
+	if len(list) != 5 || list[4].Step != 4 || list[4].ID == list[2].ID {
+		t.Fatalf("duplicated step = %+v", list)
+	}
+}
+
+func TestMosaicBlurModeAndStylePopoverStaysInsideShortWindow(t *testing.T) {
+	pixels := image.NewRGBA(image.Rect(0, 0, 400, 300))
+	pic, err := PictureFromPixels(pixels, "mosaic-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pic.Close()
+	a := New(config.Default())
+	defer a.release()
+	a.loadPicture(pic, nil)
+	tt := ui.NewTester(a.view, minWidth, minHeight)
+	// Switch to Mosaic tool and toggle Gaussian Blur mode right from the style bar.
+	if err := tt.Click("马赛克 (M)"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("高斯模糊"); err != nil {
+		t.Fatal(err)
+	}
+	if !a.styles[doc.ToolMosaic].Blur || a.blur == nil {
+		t.Fatalf("Gaussian blur mode did not toggle on: blurStyle=%v bitmap=%v", a.styles[doc.ToolMosaic].Blur, a.blur != nil)
+	}
+	// Open style popover in a short window and verify it fits above the bottom dock.
+	a.setTool(doc.ToolRectangle)
+	a.appearanceTab = 1
+	a.panel = PanelStyle
+	tt.Frame()
+	if _, ok := tt.Find("美化背景 雾蓝"); !ok {
+		t.Fatal("beautify presets missing in screenshot tab")
+	}
+	if err := tt.Click("美化背景 雾蓝"); err != nil {
+		t.Fatal(err)
+	}
+	if a.beautify.Preset != render.BeautifyMist {
+		t.Fatalf("beautify preset = %q, want mist", a.beautify.Preset)
 	}
 }

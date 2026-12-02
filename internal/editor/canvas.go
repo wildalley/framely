@@ -120,11 +120,74 @@ func handleCursor(h doc.Handle) ui.Cursor {
 	return ui.CursorMove
 }
 
+// stageInput handles wheel zoom (cursor-anchored), wheel scroll, trackpad
+// pinch, and middle-button/empty-canvas pan across the entire editor stage.
+func (a *App) stageInput(ev ui.InputEvent, maxPanX, maxPanY float64) bool {
+	if a.busy {
+		return false
+	}
+	canPan := maxPanX > 0.5 || maxPanY > 0.5
+	switch ev.Kind {
+	case ui.InputPointerDown:
+		if canPan && (ev.Button == 1 || (ev.Button == 0 && a.tool == doc.ToolSelect && !a.cropping)) {
+			a.panning = true
+			a.panButton = ev.Button
+			a.panStartX, a.panStartY = ev.X, ev.Y
+			a.panOrigX, a.panOrigY = a.panX, a.panY
+			return true
+		}
+	case ui.InputPointerMove:
+		if a.panning {
+			a.panX = clamp(a.panOrigX+float64(ev.X-a.panStartX), -maxPanX, maxPanX)
+			a.panY = clamp(a.panOrigY+float64(ev.Y-a.panStartY), -maxPanY, maxPanY)
+			return true
+		}
+	case ui.InputPointerUp:
+		if a.panning && (ev.Button == a.panButton || ev.Canceled) {
+			if ev.Canceled {
+				a.panX, a.panY = a.panOrigX, a.panOrigY
+			}
+			a.panning = false
+			return true
+		}
+	case ui.InputScroll:
+		if ev.Mods&ui.Cmd != 0 && ev.DY != 0 {
+			factor := 1.12
+			if ev.DY > 0 {
+				factor = 1 / 1.12
+			}
+			a.setZoomAt(a.displayZoom*factor, float64(ev.X), float64(ev.Y))
+			return true
+		}
+		if canPan && (ev.DX != 0 || ev.DY != 0) {
+			const step = 56.0
+			if ev.Mods&ui.Shift != 0 && ev.DY != 0 {
+				a.panX = clamp(a.panX-float64(ev.DY)*step, -maxPanX, maxPanX)
+			} else {
+				a.panX = clamp(a.panX-float64(ev.DX)*step, -maxPanX, maxPanX)
+				a.panY = clamp(a.panY-float64(ev.DY)*step, -maxPanY, maxPanY)
+			}
+			return true
+		}
+	case ui.InputZoom:
+		a.setZoomAt(a.displayZoom*float64(ev.Scale), float64(ev.X), float64(ev.Y))
+		return true
+	}
+	return false
+}
+
 // canvasInput handles the pointer on the canvas. A press it leaves, on the
-// empty image with the select tool, drags the window, as a pinned note does.
+// empty image with the select tool, drags the window when the image fits, or
+// pans the stage when zoomed in.
 func (a *App) canvasInput(ev ui.InputEvent, zoom float64) bool {
 	if a.busy {
 		return true
+	}
+	if ev.Kind == ui.InputPointerDown && ev.Button == 1 {
+		return false // Let stageInput handle middle-button pan.
+	}
+	if a.cropping {
+		return a.cropInput(ev, zoom)
 	}
 	switch ev.Kind {
 	case ui.InputPointerDown:
@@ -154,18 +217,8 @@ func (a *App) canvasInput(ev ui.InputEvent, zoom float64) bool {
 			a.finishDrag()
 			return true
 		}
-	case ui.InputScroll:
-		if ev.Mods&ui.Cmd != 0 && ev.DY != 0 {
-			if ev.DY < 0 {
-				a.setZoom(a.displayZoom * 1.1)
-			} else {
-				a.setZoom(a.displayZoom / 1.1)
-			}
-			return true
-		}
-	case ui.InputZoom:
-		a.setZoom(a.displayZoom * float64(ev.Scale))
-		return true
+	case ui.InputScroll, ui.InputZoom:
+		return false // Bubble cleanly to stageInput for unified cursor-anchored zoom & pan.
 	}
 	return false
 }
@@ -205,15 +258,22 @@ func (a *App) pointerDown(ev ui.InputEvent, zoom float64) bool {
 		if !a.canMosaic() {
 			return true
 		}
-		a.ensureMosaic()
+		if a.styles[doc.ToolMosaic].Blur {
+			a.ensureBlur()
+		} else {
+			a.ensureMosaic()
+		}
 	}
 	an := doc.New(a.tool, p, a.styles[a.tool])
+	if a.tool == doc.ToolStep {
+		an.Step = doc.NextStep(list)
+	}
 	a.beginGesture(append(slices.Clone(list), an))
 	a.drag = &drag{kind: dragDraw, id: an.ID, start: p}
-	// Shapes stay selected to be adjusted right away. Strokes are drawn in
-	// runs: a selection would flash around each, and the style panel would
-	// restyle the last stroke instead of the next.
-	if a.tool.Freehand() {
+	// Shapes stay selected to be adjusted right away. Strokes and step badges
+	// are placed in runs: a selection would flash around each, and the style
+	// bar would restyle the last item instead of the next.
+	if a.tool.Freehand() || a.tool == doc.ToolStep {
 		a.selected = ""
 	} else {
 		a.selected = an.ID
@@ -251,6 +311,9 @@ func (a *App) dragTo(p doc.Point, final bool) {
 			w.SetEnd(p)
 			w.Width, w.Height = dx, dy
 		case w.Type == doc.ToolText:
+		case w.Type == doc.ToolStep:
+			d := doc.StepDiameter(w.FontSize)
+			w.X, w.Y = p.X-d/2, p.Y-d/2
 		default:
 			w.Width, w.Height = dx, dy
 		}
@@ -275,7 +338,7 @@ func (a *App) finishDrag() {
 		}
 	}
 	a.history.End()
-	if created != nil && !created.Type.Freehand() {
+	if created != nil && !created.Type.Freehand() && created.Type != doc.ToolStep {
 		a.styleHidden = false
 		a.tool = doc.ToolSelect
 		a.hoverCursor = ui.CursorDefault
@@ -354,6 +417,7 @@ func (a *App) canvas(c *ui.Context, zoom float64) ui.Element {
 	scene := &render.Scene{
 		Image:       a.bitmap,
 		Mosaic:      a.mosaic,
+		Blur:        a.blur,
 		Width:       a.image.Width,
 		Height:      a.image.Height,
 		Annotations: list,
@@ -375,7 +439,7 @@ func (a *App) canvas(c *ui.Context, zoom float64) ui.Element {
 			box.Cursor(ui.CursorMove)
 		}
 	}
-	if a.tool == doc.ToolSelect && a.drag == nil {
+	if a.tool == doc.ToolSelect && a.drag == nil && !a.cropping && !a.canPan() {
 		box.DragWindow()
 	}
 	box.HandleInput(func(ev ui.InputEvent) bool { return a.canvasInput(ev, zoom) })
@@ -385,7 +449,9 @@ func (a *App) canvas(c *ui.Context, zoom float64) ui.Element {
 			p.Transform(ui.Scaling(z, z).Then(ui.Translation(r.X, r.Y)), 0, 0, func() {
 				render.Draw(p, scene)
 			})
-			if sel := a.selectedAnnotation(); sel != nil && a.editingID == "" {
+			if a.cropping {
+				a.drawCropOverlay(p, r, zoom, brand.Selection(p.Theme().Dark))
+			} else if sel := a.selectedAnnotation(); sel != nil && a.editingID == "" {
 				drawSelection(p, r, sel, zoom, brand.Selection(p.Theme().Dark))
 			}
 		})

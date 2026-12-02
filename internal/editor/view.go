@@ -28,7 +28,17 @@ var toolItems = []toolItem{
 	{doc.ToolHighlighter, "荧光笔", iconHighlighter, ui.KeyH, "H"},
 	{doc.ToolAreaHighlight, "区域高亮", iconArea, ui.KeyG, "G"},
 	{doc.ToolText, "文字", iconText, ui.KeyT, "T"},
+	{doc.ToolStep, "序号", iconStep, ui.KeyN, "N"},
 	{doc.ToolMosaic, "马赛克", iconMosaic, ui.KeyM, "M"},
+}
+
+func toolItemFor(t doc.Tool) toolItem {
+	for _, it := range toolItems {
+		if it.tool == t {
+			return it
+		}
+	}
+	return toolItems[0]
 }
 
 func toolName(t doc.Tool) string {
@@ -64,7 +74,9 @@ func ShortcutRows() [][2]string {
 		[2]string{mod + "++ / " + mod + "+-", "放大 / 缩小"},
 		[2]string{mod + "+0", "100%"},
 		[2]string{mod + "+滚轮 / 触控板捏合", "缩放"},
+		[2]string{mod + "+D", "复制所选标注"},
 		[2]string{"Delete / Backspace", "删除所选标注"},
+		[2]string{"钉图 " + mod + "/Alt+滚轮", "调节钉图不透明度"},
 		[2]string{mod + "+W", "关闭并销毁图片"},
 		[2]string{"Esc", "关闭样式 → 取消选择 → 关闭图片"},
 		[2]string{"Tab / 方向键", "进入工具栏 / 切换控件"},
@@ -73,6 +85,7 @@ func ShortcutRows() [][2]string {
 	for _, it := range toolItems {
 		rows = append(rows, [2]string{it.char, it.label})
 	}
+	rows = append(rows, [2]string{"C", "裁剪图片"})
 	return rows
 }
 
@@ -104,23 +117,76 @@ func (a *App) view(c *ui.Context) {
 	if a.styleBarOpen() {
 		dockH += styleBarHeight
 	}
-	stageW, stageH := max(1, ww-16), max(1, wh-dockH-16)
-	z := math.Min(a.zoom, math.Min(float64(stageW)/float64(a.image.Width), float64(stageH)/float64(a.image.Height)))
+	stageW, stageH := max(1, ww), max(1, wh-dockH)
+	innerW, innerH := max(1, stageW-16), max(1, stageH-16)
+	padPx := a.stagePaddingPx()
+	fitZ := math.Min(float64(innerW)/float64(a.image.Width+padPx*2), float64(innerH)/float64(a.image.Height+padPx*2))
+	z := math.Min(a.zoom, fitZ)
+	if a.userZoomed {
+		z = clamp(a.zoom, minZoom, maxZoom)
+	}
 	a.displayZoom = z
+	a.stageW, a.stageH = stageW, stageH
+	maxPanX, maxPanY := a.clampPan(stageW, stageH, z)
+	canPan := maxPanX > 0.5 || maxPanY > 0.5
+	contentW := float64(a.image.Width+padPx*2) * z
+	contentH := float64(a.image.Height+padPx*2) * z
+	contentLeft := float32((float64(stageW)-contentW)/2 + a.panX)
+	contentTop := float32((float64(stageH)-contentH)/2 + a.panY)
 
 	var styleAnchor ui.Element
 	ui.Column(c).Fill().Background(brand.Stage(c)).Children(func() {
-		ui.Box(c.Key("stage")).Grow(1).FillWidth().MinHeight(0).Padding(8).Clip().Background(brand.Stage(c)).DragWindow().Children(func() {
-			ui.Column(c).Fill().AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				a.canvas(c, z)
+		stage := ui.Box(c.Key("stage")).Grow(1).FillWidth().MinHeight(0).Clip().Background(brand.Stage(c))
+		if !canPan {
+			stage.DragWindow()
+		}
+		if a.panning {
+			stage.Cursor(ui.CursorGrabbing)
+		}
+		stage.HandleInput(func(ev ui.InputEvent) bool {
+			return a.stageInput(ev, maxPanX, maxPanY)
+		})
+		stage.Children(func() {
+			holder := ui.Box(c.Key("canvas-holder")).Absolute().Left(contentLeft).Top(contentTop)
+			holder.Children(func() {
+				if padPx > 0 {
+					c0, c1, _ := render.BeautifyPalette(a.beautify.Preset)
+					pScaled := float32(float64(padPx) * z)
+					bg := ui.RGBA(uint8((int(c0.R)+int(c1.R))/2), uint8((int(c0.G)+int(c1.G))/2), uint8((int(c0.B)+int(c1.B))/2), 1)
+					ui.Box(c.Key("beautify-frame")).Padding(pScaled).Radius(12).Background(bg).
+						Border(1, c.Theme().Border).Children(func() {
+						a.canvas(c, z)
+					})
+				} else {
+					a.canvas(c, z)
+				}
 			})
+			if canPan {
+				ui.Box(c.Key("stage-scrollbars")).Absolute().Left(0).Top(0).Size(stageW, stageH).PassThrough().Draw(func(p *ui.Painter, r ui.Rect) {
+					ink := c.Theme().Text.Alpha(.28)
+					if maxPanY > 0.5 {
+						totalH := float32(contentH + 16)
+						thumbH := max(28, r.H*(r.H/totalH))
+						frac := float32((maxPanY - a.panY) / (2 * maxPanY))
+						y := r.Y + 4 + frac*(r.H-8-thumbH)
+						p.Fill(ui.Rect{X: r.X + r.W - 7, Y: y, W: 4, H: thumbH}, ink, 2)
+					}
+					if maxPanX > 0.5 {
+						totalW := float32(contentW + 16)
+						thumbW := max(28, r.W*(r.W/totalW))
+						frac := float32((maxPanX - a.panX) / (2 * maxPanX))
+						x := r.X + 4 + frac*(r.W-8-thumbW)
+						p.Fill(ui.Rect{X: x, Y: r.Y + r.H - 7, W: thumbW, H: 4}, ink, 2)
+					}
+				})
+			}
 		})
 		a.styleBar(c, ww)
 		styleAnchor = a.bottomBar(c, ww)
 		if a.closed || a.image == nil {
 			return
 		}
-		a.stylePopover(c, styleAnchor)
+		a.stylePopover(c, styleAnchor, wh)
 	})
 }
 
@@ -159,19 +225,22 @@ func (a *App) shortcuts(c *ui.Context) {
 		if c.Shortcut(ui.Cmd, ui.KeyV) && a.OnPaste != nil {
 			a.OnPaste()
 		}
+		if a.image != nil && !a.pinned && a.selected != "" && c.Shortcut(ui.Cmd, ui.KeyD) {
+			a.duplicateSelected()
+		}
 	}
 	if a.image != nil {
 		if !typing && c.Shortcut(ui.Cmd|ui.Shift, ui.KeyO) {
 			a.recognize(false)
 		}
 		if c.Shortcut(ui.Cmd, ui.KeyS) {
-			a.Export()
+			a.Save()
 		}
 		if c.Shortcut(ui.Cmd, ui.KeyEqual) || c.Shortcut(ui.Cmd|ui.Shift, ui.KeyEqual) {
-			a.setZoom(a.displayZoom + 0.1)
+			a.zoomIn()
 		}
 		if c.Shortcut(ui.Cmd, ui.KeyMinus) {
-			a.setZoom(a.displayZoom - 0.1)
+			a.zoomOut()
 		}
 		if c.Shortcut(ui.Cmd, ui.Key0) {
 			a.setZoom(1)
@@ -185,6 +254,8 @@ func (a *App) shortcuts(c *ui.Context) {
 	}
 	if c.Shortcut(0, ui.KeyEscape) {
 		switch {
+		case a.cropping:
+			a.cancelCrop()
 		case a.panel != PanelNone:
 			a.finishEditing()
 			a.panel = PanelNone
@@ -196,8 +267,18 @@ func (a *App) shortcuts(c *ui.Context) {
 		}
 		return
 	}
+	if a.cropping {
+		if c.Shortcut(0, ui.KeyEnter) {
+			a.applyCrop()
+		}
+		return
+	}
 	if a.image == nil || a.pinned {
 		return // A pinned image has no tools.
+	}
+	if c.Shortcut(0, ui.KeyC) {
+		a.startCrop()
+		return
 	}
 	for _, it := range toolItems {
 		if c.Shortcut(0, it.key) {
@@ -211,7 +292,14 @@ func (a *App) shortcuts(c *ui.Context) {
 }
 
 func (a *App) undo() {
+	if a.cropping {
+		a.cancelCrop()
+		return
+	}
 	a.finishEditing()
+	if !a.history.CanUndo() && a.restoreCropBackup() {
+		return
+	}
 	a.history.Undo()
 	if doc.IndexOf(a.history.Present(), a.selected) < 0 {
 		a.selected = ""
@@ -228,6 +316,8 @@ func (a *App) redo() {
 
 func (a *App) setTool(t doc.Tool) {
 	a.finishEditing()
+	a.cropping = false
+	a.cropDrag = nil
 	a.tool = t
 	if t == doc.ToolMosaic {
 		a.ensureMosaic()
@@ -260,6 +350,27 @@ func (a *App) removeSelected() {
 	}
 	a.history.Commit(append(append([]doc.Annotation{}, list[:i]...), list[i+1:]...))
 	a.selected = ""
+}
+
+func (a *App) duplicateSelected() {
+	if a.selected == "" {
+		return
+	}
+	a.finishEditing()
+	list := a.history.Present()
+	i := doc.IndexOf(list, a.selected)
+	if i < 0 {
+		return
+	}
+	copy := list[i].Moved(16, 16)
+	copy.ID = doc.NewID()
+	if copy.Type == doc.ToolStep {
+		copy.Step = doc.NextStep(list)
+	}
+	next := append(append([]doc.Annotation{}, list...), copy)
+	a.history.Commit(next)
+	a.selected = copy.ID
+	a.styleHidden = false
 }
 
 func (a *App) moveLayer(dir int) {
@@ -363,18 +474,30 @@ func (a *App) bottomBar(c *ui.Context, width float32) ui.Element {
 
 		// History, zoom, capture extensions and export actions; overflows cleanly into More on narrow windows.
 		ui.Toolbar(c.Key("actions"), func() {
-			if iconButton(c, "undo", iconUndo, "撤销 ("+commandKey()+"+Z)", a.busy || !a.history.CanUndo()).Clicked() {
+			if iconButton(c, "undo", iconUndo, "撤销 ("+commandKey()+"+Z)", a.busy || (!a.history.CanUndo() && a.cropUndo == nil)).Clicked() {
 				a.undo()
 			}
 			if iconButton(c, "redo", iconRedo, "重做 ("+commandKey()+"+Shift+Z)", a.busy || !a.history.CanRedo()).Clicked() {
 				a.redo()
 			}
+			cropping := a.cropping
+			if iconToggle(c, "crop", iconCrop, "裁剪图片 (C)", &cropping, a.busy || a.pixels == nil).
+				Tooltip("裁剪图片 (C)").Changed() {
+				if cropping {
+					a.startCrop()
+				} else {
+					a.cancelCrop()
+				}
+			}
 
+			if iconButton(c, "zoom-out", iconZoomOut, "缩小 ("+commandKey()+"+-)", a.displayZoom <= minZoom+0.005).Clicked() {
+				a.zoomOut()
+			}
 			zoomText := fmt.Sprintf("%d%%", int(math.Round(a.displayZoom*100)))
-			zoomBtn := ui.Button(c.Key("zoom"), zoomText).Height(30).Padding(0, 8).Radius(7).
+			zoomBtn := ui.Button(c.Key("zoom"), zoomText).Height(30).Padding(0, 6).Radius(7).
 				FontFeatures("tnum").FontSize(12).TextColor(t.TextMuted).Shrink(0).
 				Border(0, ui.Transparent).Label("缩放比例").
-				Tooltip(fmt.Sprintf("%d × %d px · 点击调整缩放", a.image.Width, a.image.Height))
+				Tooltip(fmt.Sprintf("%d × %d px · 点击选择缩放比例；%s+滚轮可缩放", a.image.Width, a.image.Height, commandKey()))
 			zbg := ui.Transparent
 			if zoomBtn.Pressed() {
 				zbg = t.SurfacePressed
@@ -382,6 +505,9 @@ func (a *App) bottomBar(c *ui.Context, width float32) ui.Element {
 				zbg = t.SurfaceHover
 			}
 			zoomBtn.Background(zbg).Menu(a.zoomMenu)
+			if iconButton(c, "zoom-in", iconZoomIn, "放大 ("+commandKey()+"++)", a.displayZoom >= maxZoom-0.005).Clicked() {
+				a.zoomIn()
+			}
 
 			toolbarDivider(c, "div-history")
 
@@ -447,14 +573,22 @@ func (a *App) bottomBar(c *ui.Context, width float32) ui.Element {
 	return styleAnchor
 }
 
-func (a *App) stylePopover(c *ui.Context, anchor ui.Element) {
+func (a *App) stylePopover(c *ui.Context, anchor ui.Element, windowHeight float32) {
 	if a.closed || a.panel != PanelStyle {
 		return
 	}
 	style := a.activeStyle()
 	open := true
-	panel := ui.Popover(c.Key("style-popover"), anchor, &open, func() {
-		a.appearancePanel(c, style)
+	maxH := min(float32(360), max(float32(210), windowHeight-bottomBarHeight-28))
+	t := c.Theme()
+	panel := ui.PopoverBase(c.Key("style-popover"), anchor, &open, func(p ui.Element) {
+		// Anchor explicitly above the bottom dock with a clean floating gap so
+		// the popover never sits flush on top of the toolbar or flips awkwardly.
+		p.AttachTo(anchor, ui.AnchorTopStart, ui.AnchorBottomStart).
+			Margin(0, 0, 10, 0).Padding(0).Radius(12).
+			Background(t.Background).Border(1, t.Border).
+			Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, .22))
+		a.appearancePanel(c, style, maxH)
 	})
 	if panel.Dismissed() || !open {
 		a.finishEditing()
@@ -464,22 +598,32 @@ func (a *App) stylePopover(c *ui.Context, anchor ui.Element) {
 
 func (a *App) zoomMenu(m *ui.Menu) {
 	if m.Item("放大").Chosen() {
-		a.setZoom(a.displayZoom + 0.1)
+		a.zoomIn()
 	}
 	if m.Item("缩小").Chosen() {
-		a.setZoom(a.displayZoom - 0.1)
+		a.zoomOut()
 	}
-	if m.Item("100%").Chosen() {
-		a.setZoom(1)
-	}
-	if m.Item("适应屏幕").Chosen() {
+	m.Separator()
+	if m.Item("适应屏幕").Radio(!a.userZoomed).Chosen() {
 		a.zoomToScreen()
+	}
+	for _, pct := range []int{50, 100, 150, 200} {
+		v := float64(pct) / 100
+		if m.Item(fmt.Sprintf("%d%%", pct)).Radio(a.userZoomed && math.Abs(a.displayZoom-v) < 0.015).Chosen() {
+			a.setZoom(v)
+		}
 	}
 	m.Separator()
 	m.Item(fmt.Sprintf("%d × %d px", a.image.Width, a.image.Height)).Disabled(true)
 }
 
 func (a *App) imageMenu(m *ui.Menu) {
+	if a.cfg.SaveDir != "" {
+		if m.Item("快捷保存 " + a.exportFormat.Label() + " (" + commandKey() + "+S)").Disabled(a.busy).Chosen() {
+			a.QuickSave()
+		}
+		m.Separator()
+	}
 	for _, format := range render.Formats {
 		label := "保存 " + format.Label()
 		if format.Lossy() {
@@ -500,10 +644,10 @@ func (a *App) imageMenu(m *ui.Menu) {
 	m.Separator()
 	m.Submenu(fmt.Sprintf("缩放（%d%%）", int(math.Round(a.displayZoom*100))), func(m *ui.Menu) {
 		if m.Item("放大").Chosen() {
-			a.setZoom(a.displayZoom + 0.1)
+			a.zoomIn()
 		}
 		if m.Item("缩小").Chosen() {
-			a.setZoom(a.displayZoom - 0.1)
+			a.zoomOut()
 		}
 		if m.Item("100%").Chosen() {
 			a.setZoom(1)
@@ -532,6 +676,9 @@ func (a *App) contextMenu(m *ui.Menu) {
 	if m.Item("框选识别文字").Disabled(a.ocrRunning || a.OnOCRResult == nil).Chosen() {
 		a.recognize(true)
 	}
+	if m.Item("识别表格 / 导出 Excel").Disabled(a.ocrRunning || (a.OnOCRTableStart == nil && a.OnOCRResult == nil)).Chosen() {
+		a.recognizeTable(false)
+	}
 	if m.Item("复制图片").Disabled(a.busy).Chosen() {
 		a.Copy()
 	}
@@ -541,6 +688,22 @@ func (a *App) contextMenu(m *ui.Menu) {
 	if m.Item("钉在屏幕上").Checked(a.pinned).Chosen() {
 		a.TogglePin()
 	}
+	if !a.pinned && m.Item("裁剪图片").Disabled(a.busy || a.pixels == nil).Chosen() {
+		a.startCrop()
+	}
+	if a.pinned {
+		m.Submenu(fmt.Sprintf("不透明度（%d%%）", int(math.Round(a.pinOpacity*100))), func(m *ui.Menu) {
+			for _, pct := range []int{100, 85, 70, 50, 30} {
+				v := float64(pct) / 100
+				if m.Item(fmt.Sprintf("%d%%", pct)).Radio(math.Abs(a.pinOpacity-v) < 0.03).Chosen() {
+					a.SetPinOpacity(v)
+				}
+			}
+		})
+		if m.Item("鼠标穿透").Checked(a.clickThrough).Chosen() {
+			a.SetClickThrough(!a.clickThrough)
+		}
+	}
 	m.Separator()
 	if m.Item("撤销").Disabled(!a.history.CanUndo() || a.busy).Chosen() {
 		a.undo()
@@ -549,6 +712,9 @@ func (a *App) contextMenu(m *ui.Menu) {
 		a.redo()
 	}
 	if a.selected != "" {
+		if m.Item("复制标注").Disabled(a.busy).Chosen() {
+			a.duplicateSelected()
+		}
 		if m.Item("标注样式").Disabled(a.busy).Chosen() {
 			a.togglePanel(PanelStyle)
 		}

@@ -99,3 +99,39 @@ func TestTinyPinnedImageOpensMenuFromKeyboard(t *testing.T) {
 		t.Fatal("keyboard menu did not close the image")
 	}
 }
+
+func TestPinnedImageOpacityAndClickThrough(t *testing.T) {
+	a, _ := textApp()
+	defer a.release()
+	a.pinned, a.selected = true, ""
+	var stateChanges int
+	a.OnPinState = func() { stateChanges++ }
+	tt := ui.NewTester(a.view, 500, 300)
+	a.SetPinOpacity(0.75)
+	if a.PinOpacity() != 0.75 {
+		t.Fatalf("opacity = %g, want 0.75", a.PinOpacity())
+	}
+	// Clamps to [0.20, 1.0].
+	a.SetPinOpacity(0.05)
+	if a.PinOpacity() != 0.20 {
+		t.Fatalf("clamped opacity = %g, want 0.20", a.PinOpacity())
+	}
+	tt.Move(250, 150)
+	if err := tt.Click("恢复不透明度"); err != nil {
+		t.Fatal(err)
+	}
+	if a.PinOpacity() != 1 {
+		t.Fatalf("reset opacity = %g, want 1", a.PinOpacity())
+	}
+	tt.RightClickAt(250, 150)
+	if err := tt.ChooseMenuItem("鼠标穿透"); err != nil {
+		t.Fatal(err)
+	}
+	if !a.ClickThrough() || stateChanges == 0 {
+		t.Fatalf("click-through = %v stateChanges=%d", a.ClickThrough(), stateChanges)
+	}
+	a.SetClickThrough(false)
+	if a.ClickThrough() {
+		t.Fatal("click-through did not disable")
+	}
+}

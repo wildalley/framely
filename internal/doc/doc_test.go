@@ -159,3 +159,23 @@ func TestTextLines(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+func TestStepAnnotationValidationAndHit(t *testing.T) {
+	s1 := New(ToolStep, Point{100, 100}, DefaultStyle(ToolStep))
+	s2 := New(ToolStep, Point{200, 100}, DefaultStyle(ToolStep))
+	s2.Step = NextStep([]Annotation{s1})
+	if s1.Step != 1 || s2.Step != 2 || s1.TooSmall() {
+		t.Fatalf("unexpected step init: %+v %+v", s1, s2)
+	}
+	if !s1.Hit(Point{100, 100}, 0) || s1.Hit(Point{160, 100}, 0) {
+		t.Fatal("step circular hit test failed")
+	}
+	if !validAnnotation(&s2) {
+		t.Fatal("valid step rejected")
+	}
+	bad := s2.Clone()
+	bad.Step = 0
+	if validAnnotation(&bad) {
+		t.Fatal("step 0 should be invalid")
+	}
+}

@@ -151,6 +151,39 @@ func TestEncodeRejectsCancelledOrUnsupportedOutput(t *testing.T) {
 	}
 }
 
+func TestBlurRedactionAndBeautifyExport(t *testing.T) {
+	img := gray(80, 60, 20)
+	for y := range 60 {
+		for x := range 80 {
+			if (x/2)%2 == 0 {
+				img.SetRGBA(x, y, color.RGBA{220, 220, 220, 255})
+			}
+		}
+	}
+	s := doc.DefaultStyle(doc.ToolMosaic)
+	s.Blur = true
+	m := doc.New(doc.ToolMosaic, doc.Point{}, s)
+	m.Width, m.Height = 40, 40
+	flat, err := Flatten(img, nil, []doc.Annotation{m})
+	if err != nil {
+		t.Fatalf("blur flatten failed: %v", err)
+	}
+	// Inside the blurred region stripes should be smoothed close to the average (~120).
+	mid := flat.RGBAAt(20, 20)
+	if abs(int(mid.R)-120) > 25 {
+		t.Fatalf("blur region leaked sharp stripe: %+v", mid)
+	}
+	// ApplyBeautify adds symmetric padding and keeps the original image centered.
+	pretty := ApplyBeautify(flat, BeautifyOptions{Preset: BeautifyMist, Padding: 24, Radius: 10, Shadow: true})
+	if pretty.Bounds().Dx() != 80+48 || pretty.Bounds().Dy() != 60+48 {
+		t.Fatalf("beautified size = %v, want 128x108", pretty.Bounds().Size())
+	}
+	corner := pretty.RGBAAt(2, 2)
+	if corner.A != 255 || corner.B < 235 {
+		t.Fatalf("beautified mist backdrop corner unexpected: %+v", corner)
+	}
+}
+
 func abs(v int) int {
 	if v < 0 {
 		return -v

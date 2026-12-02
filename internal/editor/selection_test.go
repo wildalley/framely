@@ -69,7 +69,7 @@ func TestImageAndRectangleCornerControlsHaveIndependentUndo(t *testing.T) {
 	rect.Width, rect.Height = 200, 100
 	a.history.Reset([]doc.Annotation{rect})
 	a.selected = rect.ID
-	tt := ui.NewTester(func(c *ui.Context) { a.appearancePanel(c, a.activeStyle()) }, 300, 340)
+	tt := ui.NewTester(func(c *ui.Context) { a.appearancePanel(c, a.activeStyle(), styleHeight) }, 300, 340)
 	if err := tt.Click("矩形圆角 50%"); err != nil {
 		t.Fatal(err)
 	}

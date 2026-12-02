@@ -208,7 +208,16 @@ func validAnnotation(a *Annotation) bool {
 	if a.Type != ToolText && a.Text != nil {
 		return false
 	}
+	if a.Type == ToolStep && (a.Step < 1 || a.Step > 999) {
+		return false
+	}
+	if a.Type != ToolStep && a.Step != 0 {
+		return false
+	}
 	if a.Type == ToolMosaic && a.Opacity != 1 {
+		return false
+	}
+	if a.Type != ToolMosaic && a.Blur {
 		return false
 	}
 	if a.Type.Freehand() {

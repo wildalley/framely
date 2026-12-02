@@ -2,6 +2,7 @@ package editor
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,6 +26,7 @@ func (a *App) snapshot() func() ([]byte, error) {
 	a.ensureMosaicFor(list)
 	px, mosaic := a.pixels, a.mosaicPx
 	ratio := a.history.ImageCornerRatio()
+	beautify := a.beautify
 	ctx := a.ctx
 	lease := a.lease.Retain()
 	return func() ([]byte, error) {
@@ -36,8 +38,82 @@ func (a *App) snapshot() func() ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
+		img = render.ApplyBeautify(img, beautify)
 		return render.EncodeFastPNGContext(ctx, img)
 	}
+}
+
+// Save saves immediately to cfg.SaveDir when configured, otherwise opens the save dialog.
+func (a *App) Save() {
+	if a.cfg.SaveDir != "" {
+		a.QuickSave()
+		return
+	}
+	a.Export()
+}
+
+// QuickSave writes the image directly into cfg.SaveDir without showing a dialog.
+func (a *App) QuickSave() {
+	if a.closed || a.busy || a.image == nil {
+		return
+	}
+	dir := a.cfg.SaveDir
+	if dir == "" {
+		a.Export()
+		return
+	}
+	a.finishEditing()
+	a.panel, a.busy = PanelNone, true
+	format, quality, title, ctx := a.exportFormat, a.exportQuality, a.title, a.ctx
+	list := annotationSnapshot(a.history.Present())
+	a.ensureMosaicFor(list)
+	px, mosaic := a.pixels, a.mosaicPx
+	ratio := a.history.ImageCornerRatio()
+	beautify := a.beautify
+	lease := a.lease.Retain()
+	go func() {
+		defer lease.Release()
+		if ctx.Err() != nil {
+			return
+		}
+		var savedPath string
+		err := os.MkdirAll(dir, 0o755)
+		if err == nil {
+			img, flatErr := render.FlattenWithCorners(px, mosaic, list, ratio)
+			err = flatErr
+			if err == nil {
+				img = render.ApplyBeautify(img, beautify)
+				var data []byte
+				data, err = render.EncodeContext(ctx, img, format, quality)
+				if err == nil {
+					savedPath = uniqueImagePath(dir, safeFileName(title), format.Extension())
+					err = writeImage(ctx, savedPath, data)
+				}
+			}
+		}
+		a.later(func() {
+			a.busy = false
+			if err != nil {
+				a.toast("快捷保存失败: " + err.Error())
+				return
+			}
+			a.toast("已保存至 " + filepath.Base(savedPath))
+		})
+	}()
+}
+
+func uniqueImagePath(dir, stem, ext string) string {
+	base := filepath.Join(dir, stem+"."+ext)
+	if _, err := os.Stat(base); os.IsNotExist(err) {
+		return base
+	}
+	for i := 2; i < 10_000; i++ {
+		candidate := filepath.Join(dir, fmt.Sprintf("%s (%d).%s", stem, i, ext))
+		if _, err := os.Stat(candidate); os.IsNotExist(err) {
+			return candidate
+		}
+	}
+	return base
 }
 
 // Export freezes input while choosing a destination, then snapshots the image.
@@ -67,6 +143,7 @@ func (a *App) Export() {
 			a.ensureMosaicFor(list)
 			px, mosaic := a.pixels, a.mosaicPx
 			ratio := a.history.ImageCornerRatio()
+			beautify := a.beautify
 			lease := a.lease.Retain()
 			go func() {
 				defer lease.Release()
@@ -76,6 +153,7 @@ func (a *App) Export() {
 				img, err := render.FlattenWithCorners(px, mosaic, list, ratio)
 				var data []byte
 				if err == nil {
+					img = render.ApplyBeautify(img, beautify)
 					data, err = render.EncodeContext(ctx, img, format, quality)
 				}
 				if err == nil {

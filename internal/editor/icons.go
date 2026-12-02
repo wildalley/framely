@@ -30,6 +30,7 @@ var (
 	iconHighlighter = icon("highlighter")
 	iconArea        = icon("square-dashed")
 	iconText        = icon("type")
+	iconStep        = icon("circle-1")
 	iconMosaic      = icon("grid-3x3")
 	iconPalette     = icon("palette")
 	iconUndo        = icon("undo-2")

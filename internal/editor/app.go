@@ -26,10 +26,10 @@ const (
 
 const (
 	minZoom = 0.1
-	maxZoom = 3
+	maxZoom = 4.0
 	// The window never gets smaller than this, so the bottom tool dock keeps
 	// its tools, primary actions and overflow trigger reachable.
-	minWidth    = 560
+	minWidth    = 592
 	minHeight   = 360
 	styleWidth  = 280
 	styleHeight = 330
@@ -49,8 +49,10 @@ type App struct {
 	image    *doc.Image
 	pixels   *image.RGBA
 	mosaicPx *image.RGBA
+	blurPx   *image.RGBA
 	bitmap   *ui.Bitmap
 	mosaic   *ui.Bitmap
+	blur     *ui.Bitmap
 	title    string
 	history  doc.History
 	dimmer   render.DimmerCache
@@ -61,7 +63,19 @@ type App struct {
 	selected      string
 	styles        map[doc.Tool]doc.Style
 	zoom          float64
+	userZoomed    bool
+	panX, panY    float64
+	panning       bool
+	panButton     int
+	panStartX     float32
+	panStartY     float32
+	panOrigX      float64
+	panOrigY      float64
+	stageW        float32
+	stageH        float32
 	pinned        bool
+	pinOpacity    float64
+	clickThrough  bool
 	busy          bool
 	ocrRunning    bool
 	ocrCancel     context.CancelFunc
@@ -75,8 +89,13 @@ type App struct {
 
 	exportFormat  render.Format
 	exportQuality float64
+	beautify      render.BeautifyOptions
 
 	drag           *drag
+	cropping       bool
+	cropRect       image.Rectangle
+	cropDrag       *cropDrag
+	cropUndo       *cropBackup
 	hoverCursor    ui.Cursor
 	editingID      string
 	editingText    string
@@ -92,22 +111,25 @@ type App struct {
 	layout    layoutKey
 
 	OnClosed    func()
+	OnPinState  func()
 	OnPaste     func()
 	OnCapture   func()
 	OnScroll    func()
 	OnRecord    func()
 	OnGIF       func()
 	OnSettings  func()
-	OnOCRResult func(ocr.Result)
-	OnOCRStart  func(context.CancelFunc) (func(ocr.Progress), func(ocr.Result, error))
+	OnOCRResult     func(ocr.Result)
+	OnOCRStart      func(context.CancelFunc) (func(ocr.Progress), func(ocr.Result, error))
+	OnOCRTableStart func(context.CancelFunc) (func(ocr.Progress), func(ocr.Result, error))
 }
 
 func New(cfg config.Config) *App {
 	ctx, cancel := context.WithCancel(context.Background())
 	a := &App{
 		ctx: ctx, cancel: cancel, cfg: cfg, tool: doc.ToolSelect,
-		styles: map[doc.Tool]doc.Style{}, zoom: 1, title: "截图",
+		styles: map[doc.Tool]doc.Style{}, zoom: 1, pinOpacity: 1, title: "截图",
 		exportFormat: render.PNG, exportQuality: 0.92,
+		beautify: render.BeautifyOptions{Preset: render.BeautifyNone, Padding: 36, Radius: 14, Shadow: true},
 	}
 	for _, t := range doc.DrawTools {
 		a.styles[t] = doc.DefaultStyle(t)
@@ -164,15 +186,32 @@ func (a *App) ensureMosaic() {
 	}
 }
 
-func (a *App) ensureMosaicFor(list []doc.Annotation) {
-	if a.mosaic != nil && a.mosaicPx != nil {
-		return
+// ensureBlur computes the Gaussian-blurred bitmap on demand when blur redaction is used.
+func (a *App) ensureBlur() {
+	if a.blurPx == nil && a.pixels != nil {
+		a.blurPx = render.Blur(a.pixels)
 	}
+	if a.blur == nil && a.blurPx != nil {
+		a.blur = ui.NewBitmap(a.blurPx)
+	}
+}
+
+func (a *App) ensureMosaicFor(list []doc.Annotation) {
+	needMosaic, needBlur := false, false
 	for i := range list {
 		if list[i].Type == doc.ToolMosaic {
-			a.ensureMosaic()
-			return
+			if list[i].Blur {
+				needBlur = true
+			} else {
+				needMosaic = true
+			}
 		}
+	}
+	if needMosaic {
+		a.ensureMosaic()
+	}
+	if needBlur {
+		a.ensureBlur()
 	}
 }
 
@@ -194,23 +233,27 @@ func (a *App) release() {
 	a.ocrRunning, a.ocrCancel = false, nil
 	a.OnOCRResult = nil
 	a.OnOCRStart = nil
+	a.OnOCRTableStart = nil
 	a.OnCapture, a.OnScroll, a.OnSettings, a.OnRecord, a.OnGIF = nil, nil, nil, nil, nil
-	a.image, a.pixels, a.mosaicPx = nil, nil, nil
-	a.bitmap, a.mosaic = nil, nil
+	a.image, a.pixels, a.mosaicPx, a.blurPx = nil, nil, nil, nil
+	a.bitmap, a.mosaic, a.blur = nil, nil, nil
 	a.lease.Release()
 	a.lease = nil
 	a.history = doc.History{}
 	a.dimmer = render.DimmerCache{}
 	a.strokes = render.StrokeCache{}
-	a.drag, a.styles, a.toasts = nil, nil, nil
+	a.drag, a.cropDrag, a.cropUndo, a.styles, a.toasts = nil, nil, nil, nil, nil
+	a.cropping = false
+	a.cropRect = image.Rectangle{}
 	a.selected, a.editingID, a.editingText, a.slidingKey, a.title = "", "", "", "", ""
 	a.annotationText, a.styleText = ui.Handle{}, ui.Handle{}
 	a.styleHidden = false
 	a.target, a.panel, a.lastPanel = nil, PanelNone, PanelNone
 	a.selection = nil
-	a.busy, a.pinned, a.textEdit, a.editFresh = false, false, false, false
+	a.busy, a.pinned, a.clickThrough, a.pinOpacity, a.textEdit, a.editFresh = false, false, false, 1, false, false
+	a.userZoomed, a.panX, a.panY, a.panning = false, 0, 0, false
 	done := a.OnClosed
-	a.OnClosed, a.OnPaste = nil, nil
+	a.OnClosed, a.OnPinState, a.OnPaste = nil, nil, nil
 	if done != nil {
 		done()
 	}
@@ -279,14 +322,94 @@ func clamp(v, lo, hi float64) float64 { return math.Max(lo, math.Min(hi, v)) }
 
 func (a *App) setZoom(z float64) {
 	a.zoom = roundZoom(clamp(z, minZoom, maxZoom))
+	a.userZoomed = true
+	a.displayZoom = a.zoom
 	if a.win != nil {
 		a.fitWindow(false)
 	}
 }
 
+func (a *App) setZoomAt(z float64, stageX, stageY float64) {
+	oldZ := a.displayZoom
+	if oldZ <= 0 {
+		oldZ = a.zoom
+	}
+	nextZ := roundZoom(clamp(z, minZoom, maxZoom))
+	if oldZ > 0 && a.stageW > 0 && a.stageH > 0 {
+		cx, cy := float64(a.stageW)/2, float64(a.stageH)/2
+		relX := (stageX - cx) - a.panX
+		relY := (stageY - cy) - a.panY
+		ratio := nextZ / oldZ
+		a.panX = (stageX - cx) - relX*ratio
+		a.panY = (stageY - cy) - relY*ratio
+	}
+	a.setZoom(nextZ)
+}
+
+func (a *App) zoomIn() {
+	cur := a.displayZoom
+	if cur <= 0 {
+		cur = a.zoom
+	}
+	next := cur * 1.25
+	if cur < 0.99 && next > 1.01 {
+		next = 1
+	}
+	a.setZoom(next)
+}
+
+func (a *App) zoomOut() {
+	cur := a.displayZoom
+	if cur <= 0 {
+		cur = a.zoom
+	}
+	next := cur / 1.25
+	if cur > 1.01 && next < 0.99 {
+		next = 1
+	}
+	a.setZoom(next)
+}
+
 func (a *App) zoomToScreen() {
 	a.target = nil
-	a.setZoom(a.fitZoom())
+	a.userZoomed = false
+	a.panX, a.panY = 0, 0
+	if a.win != nil {
+		a.zoom = a.fitZoom()
+		a.fitWindow(false)
+	} else {
+		a.zoom = 1
+	}
+}
+
+func (a *App) stagePaddingPx() int {
+	if a.beautify.Preset != render.BeautifyNone && !a.cropping {
+		return max(8, min(160, a.beautify.Padding))
+	}
+	return 0
+}
+
+func (a *App) panBounds(stageW, stageH float32, zoom float64) (float64, float64) {
+	if a.image == nil {
+		return 0, 0
+	}
+	pad := a.stagePaddingPx()
+	cw := float64(a.image.Width+pad*2) * zoom
+	ch := float64(a.image.Height+pad*2) * zoom
+	const margin = 16.0
+	return math.Max(0, (cw+margin-float64(stageW))/2), math.Max(0, (ch+margin-float64(stageH))/2)
+}
+
+func (a *App) canPan() bool {
+	mx, my := a.panBounds(a.stageW, a.stageH, a.displayZoom)
+	return mx > 0.5 || my > 0.5
+}
+
+func (a *App) clampPan(stageW, stageH float32, zoom float64) (float64, float64) {
+	mx, my := a.panBounds(stageW, stageH, zoom)
+	a.panX = clamp(a.panX, -mx, mx)
+	a.panY = clamp(a.panY, -my, my)
+	return mx, my
 }
 
 type layoutKey struct{ w, h int }
