@@ -138,11 +138,13 @@ func (a *App) pinCapsule(c *ui.Context, ww float32) {
 func (a *App) imageOffset(w, h int) (int, int) {
 	iw := int(math.Round(float64(a.image.Width) * a.zoom))
 	ih := int(math.Round(float64(a.image.Height) * a.zoom))
-	dockH := bottomBarHeight
-	if a.styleBarOpen() {
-		dockH += styleBarHeight
+	dockH := a.dockHeight(a.styleBarOpen())
+	availH := max(0, h-dockH)
+	oy := max(0, (availH-ih)/2)
+	if brand.Glass() && ih < availH {
+		oy = availH - ih
 	}
-	return max(0, (w-iw)/2), max(0, (h-dockH-ih)/2)
+	return max(0, (w-iw)/2), oy
 }
 
 // SetPinOpacity sets the pinned window's opacity in [0.20, 1.0].
@@ -210,8 +212,12 @@ func (a *App) TogglePin() {
 			a.win.SetOpacity(1)
 		}
 	}
+	if a.pinned && a.dockWin != nil {
+		a.dockWin.Hide()
+	}
 	a.win.SetAlwaysOnTop(a.pinned)
 	a.fitWindow(false)
+	a.syncExternalDock()
 	if a.OnPinState != nil {
 		a.OnPinState()
 	}
@@ -221,7 +227,7 @@ func (a *App) TogglePin() {
 	}
 	w, h = a.wantedSize()
 	ox, oy = a.imageOffset(w, h)
-	a.win.SetMinimumSize(minWidth, minHeight)
+	a.win.SetMinimumSize(a.minWindowWidth(), a.minWindowHeight())
 	a.win.SetPosition(x-ox, y-oy)
 }
 

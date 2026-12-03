@@ -26,7 +26,7 @@ func rectangleApp() *App {
 	return a
 }
 
-func TestStyleBarFitsAboveBottomDock(t *testing.T) {
+func TestStyleBarFitsBelowBottomDock(t *testing.T) {
 	for _, size := range [][2]int{{minWidth, minHeight}, {760, 400}, {1100, 700}} {
 		width, height := size[0], size[1]
 		for _, dark := range []bool{false, true} {
@@ -35,13 +35,14 @@ func TestStyleBarFitsAboveBottomDock(t *testing.T) {
 				tt := ui.NewTester(a.view, width, height)
 				tt.SetDark(dark)
 				tt.SetScale(scale)
+				tools, okTools := tt.Find("标注工具")
 				panel, ok := tt.Find("快捷属性")
-				if !ok || panel.X < 0 || panel.Y < 0 || panel.Y+panel.H > float32(height-bottomBarHeight)+.5 {
-					t.Fatalf("%v the style bar is missing or outside the bottom dock area: %+v", size, panel)
+				if !okTools || !ok || panel.X < 0 || panel.Y < tools.Y+tools.H-.5 || panel.Y+panel.H > float32(height)+.5 {
+					t.Fatalf("%v the style bar is missing or not below the bottom dock: tools=%+v panel=%+v", size, tools, panel)
 				}
 				canvas, okCanvas := tt.Find("图片画布")
-				if !okCanvas || canvas.Y+canvas.H > panel.Y+.5 {
-					t.Fatalf("%v style bar overlaps canvas: canvas=%+v panel=%+v", size, canvas, panel)
+				if !okCanvas || canvas.Y+canvas.H > tools.Y+.5 {
+					t.Fatalf("%v bottom dock overlaps canvas: canvas=%+v tools=%+v", size, canvas, tools)
 				}
 				for _, label := range []string{"颜色 红色", "颜色 白色", "粗细 细", "粗细 粗", "边角 直角", "边角 大圆角", "不透明度", "更多样式"} {
 					r, ok := tt.Find(label)

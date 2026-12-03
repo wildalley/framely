@@ -34,8 +34,8 @@ var fontPresets = []preset{{"小", 18}, {"中", 28}, {"大", 44}}
 
 var cornerPresets = []preset{{"直角", 0}, {"小圆角", .1}, {"大圆角", .3}}
 
-// styleBarOpen reports whether the docked contextual style strip above the
-// bottom tool dock should be displayed.
+// styleBarOpen reports whether the contextual style strip below the bottom tool
+// dock should be displayed.
 func (a *App) styleBarOpen() bool {
 	if a.cropping {
 		return true
@@ -44,9 +44,9 @@ func (a *App) styleBarOpen() bool {
 	return style != nil && !a.styleHidden && a.panel != PanelStyle
 }
 
-// styleBar docks a slim single-row contextual inspector right above the bottom
+// styleBar docks a slim single-row contextual inspector below the bottom tool
 // dock whenever a drawing tool or selected annotation has editable style
-// properties, keeping the screenshot canvas completely unobstructed.
+// properties, keeping the screenshot canvas unobstructed.
 func (a *App) styleBar(c *ui.Context, width float32) {
 	if a.cropping {
 		a.cropBar(c)
@@ -62,13 +62,11 @@ func (a *App) styleBar(c *ui.Context, width float32) {
 
 	renderStyleBar := func(gap float32, children func()) {
 		if brand.Glass() {
-			ui.Row(c.Key("properties-host")).Absolute().Left(8).Right(8).Bottom(10 + 40 + 6).Justify(ui.Center).PassThrough().Children(func() {
-				row := ui.Row(c.Key("properties")).Label("快捷属性").Height(styleBarHeight).
-					Padding(4, 10).Gap(gap).MaxWidthPercent(100).AlignItems(ui.Center).Disabled(a.busy).
-					Radius(12).Shadow(0, 10, 28, 0, ui.RGBA(0, 0, 0, .28))
-				brand.ApplyGlass(row, 0.14, t.Surface, t.Border)
-				row.Children(children)
-			})
+			row := ui.Row(c.Key("properties")).Label("快捷属性").Height(glassSubBarHeight).
+				Padding(3, 10).Gap(gap).MaxWidthPercent(100).AlignItems(ui.Center).Disabled(a.busy).
+				Radius(11).Shadow(0, 6, 16, 0, ui.RGBA(0, 0, 0, .16))
+			brand.ApplyFloatingGlass(c, row, 0.14, t.Surface, t.Border)
+			row.Children(children)
 			return
 		}
 		row := ui.Row(c.Key("properties")).Label("快捷属性").Height(styleBarHeight).

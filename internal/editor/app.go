@@ -29,10 +29,12 @@ const (
 	maxZoom = 4.0
 	// The window never gets smaller than this, so the bottom tool dock keeps
 	// its tools, primary actions and overflow trigger reachable.
-	minWidth    = 592
-	minHeight   = 360
-	styleWidth  = 280
-	styleHeight = 330
+	minWidth       = 592
+	minHeight      = 360
+	glassMinWidth  = 120
+	glassMinHeight = 80
+	styleWidth     = 280
+	styleHeight    = 330
 )
 
 // App belongs to one image. Closing it cancels its work and drops the image,
@@ -40,11 +42,13 @@ const (
 // Mutable fields are accessed on the UI thread. ctx and win do not change once
 // Open returns, so workers may safely use them to dispatch guarded results.
 type App struct {
-	win    *mygo.Window
-	ctx    context.Context
-	cancel context.CancelFunc
-	closed bool
-	cfg    config.Config
+	win         *mygo.Window
+	dockWin     *mygo.Window
+	dockClosing bool
+	ctx         context.Context
+	cancel      context.CancelFunc
+	closed      bool
+	cfg         config.Config
 
 	image    *doc.Image
 	pixels   *image.RGBA
@@ -81,6 +85,9 @@ type App struct {
 	ocrCancel     context.CancelFunc
 	panel         Panel
 	lastPanel     Panel
+	lastStyleBar  bool
+	lastGlass     bool
+	lastDockRev   dockRevision
 	appearanceTab int
 	// styleHidden puts the style flyout away until the tool or the
 	// selection changes.
@@ -147,12 +154,23 @@ func (a *App) Open(parent context.Context, picture Picture, target *mygo.Rectang
 	a.ctx, a.cancel = context.WithCancel(parent)
 	a.loadPicture(picture, target)
 	a.win = mygo.NewWindow(mygo.WindowOptions{
-		Title: a.title + " — " + brand.Name, Width: minWidth, Height: minHeight,
-		MinWidth: minWidth, MinHeight: minHeight, UseContentSize: true,
+		Title: a.title + " — " + brand.Name, Width: a.minWindowWidth(), Height: a.minWindowHeight(),
+		MinWidth: a.minWindowWidth(), MinHeight: a.minWindowHeight(), UseContentSize: true,
 		Frameless: true, DisableMaximize: true, DisableFullScreen: true,
-		Vibrancy: brand.WindowVibrancy(), Hidden: true, Content: ui.View(a.view),
+		Hidden: true, Content: ui.View(a.view),
+	})
+	a.win.OnClose(func(e *mygo.CloseEvent) {
+		if a.dockWin != nil {
+			e.PreventDefault()
+			a.Close()
+		}
 	})
 	a.win.OnClosed(a.release)
+	a.win.OnResize(func() {
+		w, h := a.win.ContentSize()
+		a.syncDockAnchor(w, h)
+	})
+	a.win.OnFocus(func() { a.syncExternalDock() })
 	a.zoom = a.fitZoom()
 	a.fitWindow(true)
 	withActivationToken(token, a.Show)
@@ -220,6 +238,7 @@ func (a *App) SetConfig(cfg config.Config) {
 	a.cfg = cfg
 	if !a.closed && a.win != nil {
 		a.win.Invalidate()
+		a.invalidateDock()
 	}
 }
 
@@ -230,6 +249,7 @@ func (a *App) release() {
 	}
 	a.closed = true
 	a.cancel()
+	a.closeExternalDock()
 	a.ocrRunning, a.ocrCancel = false, nil
 	a.OnOCRResult = nil
 	a.OnOCRStart = nil
@@ -249,6 +269,7 @@ func (a *App) release() {
 	a.annotationText, a.styleText = ui.Handle{}, ui.Handle{}
 	a.styleHidden = false
 	a.target, a.panel, a.lastPanel = nil, PanelNone, PanelNone
+	a.lastStyleBar, a.lastGlass = false, false
 	a.selection = nil
 	a.busy, a.pinned, a.clickThrough, a.pinOpacity, a.textEdit, a.editFresh = false, false, false, 1, false, false
 	a.userZoomed, a.panX, a.panY, a.panning = false, 0, 0, false
@@ -266,6 +287,7 @@ func (a *App) accept(fn func()) {
 	fn()
 	if !a.closed && a.win != nil {
 		a.win.Invalidate()
+		a.invalidateDock()
 	}
 }
 
@@ -287,12 +309,21 @@ func (a *App) Show() {
 	}
 	a.win.Show()
 	a.win.Focus()
+	a.syncExternalDock()
 }
 
 // Close discards this image immediately. There is no project or hidden image
 // window to restore, and a close never asks about unsaved annotations.
 func (a *App) Close() {
 	if a.win != nil {
+		if a.dockWin != nil {
+			// Unmap and close the child Wayland popup before destroying the
+			// parent toplevel so GDK never unmaps a parent with a live popup.
+			a.closeExternalDock()
+			win := a.win
+			mygo.RunOnMain(func() { win.Close() })
+			return
+		}
 		a.win.Close()
 	} else {
 		a.release()
@@ -305,7 +336,13 @@ func (a *App) fitZoom() float64 {
 	}
 	area := a.workArea()
 	w := math.Max(120, float64(area.Width)-24)
-	h := math.Max(120, float64(area.Height)-bottomBarHeight-24)
+	reserveH := float64(a.dockHeight(a.styleBarOpen()))
+	if a.usesExternalDock() {
+		// Leave comfortable room below the screenshot for the attached glass
+		// toolbar flyout so it stays underneath instead of flipping on top.
+		reserveH = float64(glassBottomBarHeight + glassSubBarHeight + glassDockGap + 24)
+	}
+	h := math.Max(120, float64(area.Height)-reserveH-24)
 	z := math.Min(1, math.Min(w/float64(a.image.Width), h/float64(a.image.Height)))
 	return roundZoom(clamp(z, minZoom, 1))
 }
@@ -399,17 +436,6 @@ func (a *App) panBounds(stageW, stageH float32, zoom float64) (float64, float64)
 	const margin = 16.0
 	mx := math.Max(0, (cw+margin-float64(stageW))/2)
 	my := math.Max(0, (ch+margin-float64(stageH))/2)
-	if brand.Glass() {
-		dockClear := float64(bottomBarHeight + 18)
-		if a.styleBarOpen() {
-			dockClear += float64(styleBarHeight + 8)
-		}
-		// Allow scrolling the image upward enough so its bottom edge rises
-		// cleanly above the floating glass dock(s) for bottom-edge annotation.
-		if overlap := (float64(stageH)+ch)/2 - (float64(stageH) - dockClear); overlap > 0 {
-			my = math.Max(my, overlap+8)
-		}
-	}
 	return mx, my
 }
 
@@ -427,21 +453,47 @@ func (a *App) clampPan(stageW, stageH float32, zoom float64) (float64, float64) 
 
 type layoutKey struct{ w, h int }
 
+func (a *App) minWindowWidth() int {
+	if a.usesExternalDock() {
+		return glassMinWidth
+	}
+	return minWidth
+}
+
+func (a *App) minWindowHeight() int {
+	if a.usesExternalDock() {
+		return glassMinHeight
+	}
+	if brand.Glass() {
+		return 140
+	}
+	return minHeight
+}
+
 func (a *App) fitWindow(center bool) {
 	if a.closed || a.win == nil {
 		return
 	}
+	if !a.pinned {
+		a.win.SetMinimumSize(a.minWindowWidth(), a.minWindowHeight())
+	}
 	w, h := a.wantedSize()
 	key := layoutKey{w, h}
 	if key == a.layout && !center {
+		a.syncDockAnchor(w, h)
 		return
 	}
 	a.layout = key
 	a.win.SetContentSize(w, h)
 	if center {
 		area := a.workArea()
-		a.win.SetPosition(area.X+max(0, (area.Width-w)/2), area.Y+max(0, (area.Height-h)/2))
+		topOffset := 0
+		if a.usesExternalDock() {
+			topOffset = (glassBottomBarHeight + glassSubBarHeight + 16) / 2
+		}
+		a.win.SetPosition(area.X+max(0, (area.Width-w)/2), area.Y+max(0, (area.Height-h)/2-topOffset))
 	}
+	a.syncDockAnchor(w, h)
 }
 
 func (a *App) wantedSize() (int, int) {
@@ -452,17 +504,21 @@ func (a *App) wantedSize() (int, int) {
 		return w, h
 	}
 	w := int(math.Round(float64(a.image.Width) * a.zoom))
-	extraH := bottomBarHeight
-	if brand.Glass() {
-		extraH = 0
-	}
+	extraH := a.dockHeight(a.styleBarOpen())
 	h := int(math.Round(float64(a.image.Height)*a.zoom)) + extraH
 	if a.panel == PanelStyle {
-		h = max(h, styleHeight+bottomBarHeight)
+		w = max(w, styleWidth+24)
+		h = max(h, styleHeight+a.dockHeight(false)+24)
 	}
 	area := a.workArea()
-	w = min(max(w, minWidth), max(minWidth, area.Width-24))
-	h = min(max(h, minHeight), max(minHeight, area.Height-24))
+	minW := a.minWindowWidth()
+	minH := a.minWindowHeight()
+	maxH := max(minH, area.Height-24)
+	if a.usesExternalDock() {
+		maxH = max(minH, area.Height-glassBottomBarHeight-glassSubBarHeight-glassDockGap-36)
+	}
+	w = min(max(w, minW), max(minW, area.Width-24))
+	h = min(max(h, minH), maxH)
 	return w, h
 }
 

@@ -52,6 +52,12 @@ type Config struct {
 	Appearance string `json:"appearance,omitempty"`
 	// GlassUI enables MyGo Liquid Glass surfaces and native window vibrancy.
 	GlassUI bool `json:"glassUI,omitempty"`
+	// DisableAutoUpdateCheck turns off the non-mandatory startup check against
+	// GitHub Releases; manual checks in Settings remain available.
+	DisableAutoUpdateCheck bool `json:"disableAutoUpdateCheck,omitempty"`
+	// SkippedUpdateVersion suppresses passive update notifications for a
+	// version the user explicitly chose to skip.
+	SkippedUpdateVersion string `json:"skippedUpdateVersion,omitempty"`
 }
 
 const (

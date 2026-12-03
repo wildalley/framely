@@ -58,6 +58,7 @@ type application struct {
 	idleTrimDelay             time.Duration
 	idleTrimDispatch          func(func())
 	idleTrimFunc              func()
+	update                    updateState
 }
 
 func Run(launch Launch) error {
@@ -119,6 +120,7 @@ func Run(launch Launch) error {
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
 		s.cancel()
 		s.cancelIdleTrim()
+		s.cancelUpdateDownload()
 		// Do not wait for a manager lock on the UI thread: its worker may be
 		// registering a native shortcut by dispatching to this very thread.
 		mygo.GlobalShortcut.UnregisterAll()
@@ -208,6 +210,7 @@ func (s *application) ready(launch Launch) {
 	if s.tray == nil && s.operations == 0 {
 		s.showSettings("系统托盘不可用，关闭最后一个窗口将退出 " + brand.Name + "。")
 	}
+	s.scheduleAutoUpdateCheck()
 }
 
 func (s *application) launch(launch Launch) {
@@ -448,10 +451,7 @@ func (s *application) syncAppearanceWindows() {
 	}
 	vib := brand.WindowVibrancy()
 	for _, image := range s.images {
-		if w := image.Window(); w != nil {
-			w.SetVibrancy(vib)
-			w.Invalidate()
-		}
+		image.SyncAppearance()
 	}
 	for _, window := range s.ocrWindows {
 		if window.win != nil {

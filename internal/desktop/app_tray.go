@@ -79,6 +79,7 @@ func (s *application) trayItems() []*mygo.MenuItem {
 		}},
 		s.closeAllItem,
 		mygo.Separator(),
+		{ID: "update-available", Label: "", Hidden: true, Click: func(*mygo.MenuItem, *mygo.Window) { s.showSettingsTab(1, "") }},
 		{ID: "settings", Label: "设置与快捷键…", Click: func(*mygo.MenuItem, *mygo.Window) { s.showSettings("") }},
 		{ID: "quit", Label: "退出 " + brand.Name, Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
 	}
@@ -191,6 +192,13 @@ func (s *application) refreshTray() {
 	}
 	if longActive {
 		scroll.SetLabel("查看长截图…")
+	}
+	if item := s.menu.ItemByID("update-available"); item != nil {
+		show := s.hasActiveUpdateNotice()
+		item.SetVisible(show)
+		if show {
+			item.SetLabel("发现新版本 v" + s.update.release.Version + "…")
+		}
 	}
 	tip := brand.Name
 	if videoStatus != "" {

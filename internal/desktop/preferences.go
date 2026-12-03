@@ -48,20 +48,31 @@ type settingsWindow struct {
 }
 
 func (s *application) showSettings(notice string) {
+	s.showSettingsTab(-1, notice)
+}
+
+func (s *application) showSettingsTab(tab int, notice string) {
 	if s.scroll != nil && s.scroll.running {
 		s.scroll.show()
 	}
 	if s.settings != nil {
+		if tab >= 0 && tab < len(settingsNavItems) {
+			s.settings.tab = tab
+		}
 		if notice != "" {
 			s.settings.notice = notice
 		}
 		s.settings.win.Show()
 		s.settings.win.Focus()
+		s.settings.win.Invalidate()
 		return
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
 	v := &settingsWindow{app: s, ctx: ctx, cancel: cancel, draft: s.cfg, autostart: mygo.App.OpenAtLogin(),
 		access: capture.AccessUnsupported, notice: notice}
+	if tab >= 0 && tab < len(settingsNavItems) {
+		v.tab = tab
+	}
 	v.draft.Theme = config.NormalizeTheme(v.draft.Theme)
 	v.draft.Appearance = config.NormalizeAppearance(v.draft.Appearance)
 	v.win = mygo.NewWindow(mygo.WindowOptions{
@@ -413,6 +424,7 @@ func (v *settingsWindow) view(c *ui.Context) {
 						v.fieldError(c, "saveDir")
 						ui.Text(c, "设置后，图片窗口按 Ctrl+S 可一键直存；仍可在保存菜单中选择「另存为…」。").FontSize(11).TextColor(t.TextMuted)
 					})
+					v.updateCard(c)
 					ui.Text(c, brand.Name+" "+brand.ChineseName+" "+Version+" · MyGo").FontSize(12).TextColor(t.TextMuted)
 				} else if v.tab == 2 {
 					sectionHeading(c, "录屏与 GIF", "区域录制为 MP4（30/60 fps），结束后可直接截取片段导出 GIF。")

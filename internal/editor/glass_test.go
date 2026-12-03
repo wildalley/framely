@@ -48,8 +48,17 @@ func TestGlassModeRendersEditorStylePopoverAndOverlayCleanly(t *testing.T) {
 			t.Fatal("editor glass render failed")
 		}
 		dumpGlassPreview(t, "editor-glass-"+mode, tt)
-		if _, ok := tt.Find("快捷属性"); !ok {
-			t.Fatal("floating glass style bar missing")
+		canvas, okCanvas := tt.Find("图片画布")
+		tools, okTools := tt.Find("标注工具")
+		panel, ok := tt.Find("快捷属性")
+		if !okCanvas || !okTools || !ok {
+			t.Fatalf("floating glass bars missing: canvas=%v tools=%v panel=%v", okCanvas, okTools, ok)
+		}
+		if canvas.Y+canvas.H > tools.Y+.5 || tools.Y-(canvas.Y+canvas.H) > float32(glassDockTopGap)+12 {
+			t.Fatalf("glass toolbar should sit closely below canvas: canvas=%+v tools=%+v", canvas, tools)
+		}
+		if panel.Y < tools.Y+tools.H-.5 || panel.Y+panel.H > 620+.5 {
+			t.Fatalf("floating glass style bar should sit below toolbar: tools=%+v panel=%+v", tools, panel)
 		}
 		if err := tt.Click("样式"); err != nil {
 			t.Fatal(err)
@@ -58,6 +67,22 @@ func TestGlassModeRendersEditorStylePopoverAndOverlayCleanly(t *testing.T) {
 			t.Fatal("editor glass popover render failed")
 		}
 		dumpGlassPreview(t, "editor-glass-popover-"+mode, tt)
+
+		// Independent floating glass dock view (used by the attached Flyout).
+		a.panel = PanelNone
+		dockTT := ui.NewTester(a.glassDockView, 840, 120)
+		dockTT.SetDark(dark)
+		dockTools, okDockTools := dockTT.Find("标注工具")
+		dockPanel, okDockPanel := dockTT.Find("快捷属性")
+		if !okDockTools || !okDockPanel {
+			t.Fatalf("external glass dock bars missing: tools=%v panel=%v", okDockTools, okDockPanel)
+		}
+		if dockTools.X < 20 || dockTools.X+dockTools.W > 840-20 {
+			t.Fatalf("external glass toolbar clipped at flyout edges: tools=%+v", dockTools)
+		}
+		if dockPanel.Y < dockTools.Y+dockTools.H-.5 {
+			t.Fatalf("external glass dock style bar should sit below toolbar: tools=%+v panel=%+v", dockTools, dockPanel)
+		}
 
 		// Selection overlay action bar in glass mode.
 		_, _, overlayTT := actionPicker()

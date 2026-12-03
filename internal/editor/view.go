@@ -102,10 +102,20 @@ func (a *App) view(c *ui.Context) {
 	if a.closed {
 		return
 	}
-	if a.lastPanel != a.panel {
+	styleOpen := a.styleBarOpen()
+	glassOn := brand.Glass()
+	extDock := a.usesExternalDock()
+	if a.lastPanel != a.panel || a.lastStyleBar != styleOpen || a.lastGlass != glassOn {
 		a.lastPanel = a.panel
+		a.lastStyleBar = styleOpen
+		a.lastGlass = glassOn
 		if a.win != nil {
-			a.win.Update(func() { a.accept(func() { a.fitWindow(false) }) })
+			a.win.Update(func() {
+				a.accept(func() {
+					a.fitWindow(false)
+					a.syncExternalDock()
+				})
+			})
 		}
 	}
 	if a.pinned {
@@ -113,21 +123,16 @@ func (a *App) view(c *ui.Context) {
 		return
 	}
 	ww, wh := c.Size()
-	glassOn := brand.Glass()
-	if c.Vibrancy() {
+	if (glassOn && !extDock) || c.Vibrancy() {
 		c.Root().Background(ui.Transparent)
 	}
-	dockH := float32(bottomBarHeight)
-	if !glassOn && a.styleBarOpen() {
-		dockH += styleBarHeight
-	}
+	dockH := float32(a.dockHeight(styleOpen))
 	stageW, stageH := max(1, ww), max(1, wh-dockH)
-	fitH := max(1, wh-dockH-16)
+	fitH := max(1, stageH-16)
 	innerW := max(1, stageW-16)
 	if glassOn {
-		stageH = max(1, wh)
-		fitH = max(1, wh)
-		innerW = max(1, stageW)
+		fitH = stageH
+		innerW = stageW
 	}
 	padPx := a.stagePaddingPx()
 	fitZ := math.Min(float64(innerW)/float64(a.image.Width+padPx*2), float64(fitH)/float64(a.image.Height+padPx*2))
@@ -143,29 +148,25 @@ func (a *App) view(c *ui.Context) {
 	contentH := float64(a.image.Height+padPx*2) * z
 	contentLeft := float32((float64(stageW)-contentW)/2 + a.panX)
 	contentTop := float32((float64(stageH)-contentH)/2 + a.panY)
+	if glassOn && !extDock && contentH < float64(stageH) {
+		contentTop = float32(float64(stageH) - contentH + a.panY)
+	}
 
 	var styleAnchor ui.Element
 	root := ui.Column(c).Fill()
 	switch {
-	case c.Vibrancy():
+	case extDock:
+		brand.ApplyPanelBackdrop(c, root)
+	case glassOn || c.Vibrancy():
 		root.Background(ui.Transparent)
-	case glassOn && c.Theme().Dark:
-		root.Background(ui.Hex("#0B0C11"))
-	case glassOn:
-		root.Background(ui.Hex("#E6EAF2"))
 	default:
 		root.Background(brand.Stage(c))
 	}
 	root.Children(func() {
 		stage := ui.Box(c.Key("stage")).Grow(1).FillWidth().MinHeight(0).Clip()
-		switch {
-		case c.Vibrancy():
+		if c.Vibrancy() || glassOn {
 			stage.Background(ui.Transparent)
-		case glassOn && c.Theme().Dark:
-			stage.Gradient(ui.Hex("#161922"), ui.Hex("#0B0C11"), 180)
-		case glassOn:
-			stage.Gradient(ui.Hex("#F5F7FB"), ui.Hex("#E4E8F2"), 180)
-		default:
+		} else {
 			stage.Background(brand.Stage(c))
 		}
 		if !canPan {
@@ -193,13 +194,33 @@ func (a *App) view(c *ui.Context) {
 				}
 			})
 		})
-		a.styleBar(c, ww)
-		styleAnchor = a.bottomBar(c, ww)
+		switch {
+		case extDock:
+			styleAnchor = ui.Box(c.Key("ext-style-anchor")).Absolute().Bottom(8).Left(max(12, (ww-styleWidth)/2)).Size(1, 1).PassThrough()
+		case glassOn:
+			ui.Column(c.Key("glass-dock")).FillWidth().
+				Padding(glassDockTopGap, 12, glassBottomInset, 12).
+				Gap(glassDockGap).AlignItems(ui.Center).PassThrough().Children(func() {
+				styleAnchor = a.bottomBar(c, ww)
+				a.styleBar(c, ww)
+			})
+		default:
+			styleAnchor = a.bottomBar(c, ww)
+			a.styleBar(c, ww)
+		}
 		if a.closed || a.image == nil {
 			return
 		}
 		a.stylePopover(c, styleAnchor, wh)
 	})
+	if extDock {
+		cur := a.uiRevision()
+		cur.dark = c.Theme().Dark
+		if cur != a.lastDockRev {
+			a.lastDockRev = cur
+			a.invalidateDock()
+		}
+	}
 }
 
 func (a *App) shortcuts(c *ui.Context) {
@@ -435,12 +456,38 @@ func iconToggle(c *ui.Context, key string, svg *ui.SVG, label string, on *bool, 
 
 // The image window keeps the canvas clear with no top bar or side rail:
 // all annotation tools, history, zoom and output actions live in one slim
-// bottom dock, with a contextual style bar docked directly above it whenever
-// a drawing tool or annotation is active.
+// bottom dock, with a secondary style/crop sub-bar tucked directly below it
+// whenever a drawing tool, crop mode or annotation is active so it never
+// climbs upward into the screenshot canvas.
 const (
-	bottomBarHeight = 46
-	styleBarHeight  = 40
+	bottomBarHeight      = 46
+	styleBarHeight       = 36
+	glassBottomBarHeight = 40
+	glassSubBarHeight    = 36
+	glassDockTopGap      = 6
+	glassDockGap         = 6
+	glassBottomInset     = 14
 )
+
+// dockHeight is the vertical space reserved below the screenshot canvas for
+// the main toolbar and (when open) the contextual style or crop strip.
+func (a *App) dockHeight(styleOpen bool) int {
+	if a.usesExternalDock() {
+		return 0
+	}
+	if brand.Glass() {
+		h := glassDockTopGap + glassBottomBarHeight + glassBottomInset
+		if styleOpen {
+			h += glassDockGap + glassSubBarHeight
+		}
+		return h
+	}
+	h := bottomBarHeight
+	if styleOpen {
+		h += styleBarHeight
+	}
+	return h
+}
 
 func toolbarDivider(c *ui.Context, key string) {
 	ui.Box(c.Key(key)).Width(1).Height(18).Margin(0, 3).Background(brand.GlassDivider(c)).Shrink(0)
@@ -597,12 +644,13 @@ func (a *App) bottomBar(c *ui.Context, width float32) ui.Element {
 	}
 
 	if glassOn {
-		ui.Row(c.Key("bottom-bar-host")).Absolute().Left(8).Right(8).Bottom(10).Justify(ui.Center).PassThrough().Children(func() {
-			bar := ui.Row(c.Key("bottom-bar")).Height(40).Padding(4).Gap(2).MaxWidthPercent(100).
-				AlignItems(ui.Center).Radius(12).Shadow(0, 10, 28, 0, ui.RGBA(0, 0, 0, .28)).DragWindow()
-			brand.ApplyGlass(bar, 0.14, t.Background, t.Border)
-			bar.Children(buildContent)
-		})
+		bar := ui.Row(c.Key("bottom-bar")).Height(glassBottomBarHeight).Padding(4).Gap(2).MaxWidthPercent(100).
+			AlignItems(ui.Center).Radius(12).Shadow(0, 6, 18, 0, ui.RGBA(0, 0, 0, .18))
+		if !a.usesExternalDock() {
+			bar.DragWindow()
+		}
+		brand.ApplyFloatingGlass(c, bar, 0.14, t.Background, t.Border)
+		bar.Children(buildContent)
 	} else {
 		bar := ui.Row(c.Key("bottom-bar")).Height(bottomBarHeight).Padding(0, 8).Gap(4).AlignItems(ui.Center).DragWindow().
 			FillWidth().Background(t.Background).BorderWidth(1, 0, 0, 0).BorderColor(t.Border)
@@ -629,7 +677,7 @@ func (a *App) stylePopover(c *ui.Context, anchor ui.Element, windowHeight float3
 		p.AttachTo(anchor, ui.AnchorTopStart, ui.AnchorBottomStart).
 			Margin(0, 0, 10, 0).Padding(0).Radius(radius).Clip().
 			Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, .26))
-		brand.ApplyGlass(p, 0.08, t.Background, t.Border)
+		brand.ApplyFloatingGlass(c, p, 0.10, t.Background, t.Border)
 		a.appearancePanel(c, style, maxH)
 	})
 	if panel.Dismissed() || !open {

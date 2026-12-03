@@ -314,13 +314,11 @@ func (a *App) cropBar(c *ui.Context) {
 		}
 	}
 	if brand.Glass() {
-		ui.Row(c.Key("crop-bar-host")).Absolute().Left(8).Right(8).Bottom(10 + 40 + 6).Justify(ui.Center).PassThrough().Children(func() {
-			row := ui.Row(c.Key("crop-bar")).Label("裁剪工具栏").Height(styleBarHeight).
-				Padding(4, 10).Gap(8).MaxWidthPercent(100).AlignItems(ui.Center).
-				Radius(12).Shadow(0, 10, 28, 0, ui.RGBA(0, 0, 0, .28))
-			brand.ApplyGlass(row, 0.14, t.Surface, t.Border)
-			row.Children(children)
-		})
+		row := ui.Row(c.Key("crop-bar")).Label("裁剪工具栏").Height(glassSubBarHeight).
+			Padding(3, 10).Gap(8).MaxWidthPercent(100).AlignItems(ui.Center).
+			Radius(11).Shadow(0, 6, 16, 0, ui.RGBA(0, 0, 0, .16))
+		brand.ApplyFloatingGlass(c, row, 0.14, t.Surface, t.Border)
+		row.Children(children)
 		return
 	}
 	row := ui.Row(c.Key("crop-bar")).Label("裁剪工具栏").Height(styleBarHeight).
