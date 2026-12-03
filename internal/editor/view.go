@@ -102,6 +102,10 @@ func (a *App) view(c *ui.Context) {
 	if a.closed {
 		return
 	}
+	if a.pinned {
+		a.pinnedView(c)
+		return
+	}
 	styleOpen := a.styleBarOpen()
 	glassOn := brand.Glass()
 	extDock := a.usesExternalDock()
@@ -117,10 +121,6 @@ func (a *App) view(c *ui.Context) {
 				})
 			})
 		}
-	}
-	if a.pinned {
-		a.pinnedView(c)
-		return
 	}
 	ww, wh := c.Size()
 	if (glassOn && !extDock) || c.Vibrancy() {
@@ -596,7 +596,7 @@ func (a *App) bottomBar(c *ui.Context, width float32) ui.Element {
 
 			pinned := a.pinned
 			if iconToggle(c, "pin", iconPin, "钉在屏幕上", &pinned, false).Tooltip("钉在屏幕上：只留图片，置于最前").Changed() {
-				a.TogglePin()
+				a.deferUI(a.TogglePin)
 			}
 
 			iconButton(c, "save", iconDownload, "保存图片 ("+commandKey()+"+S)", a.busy).Menu(a.imageMenu)
@@ -776,7 +776,7 @@ func (a *App) contextMenu(m *ui.Menu) {
 		a.Export()
 	}
 	if m.Item("钉在屏幕上").Checked(a.pinned).Chosen() {
-		a.TogglePin()
+		a.deferUI(a.TogglePin)
 	}
 	if !a.pinned && m.Item("裁剪图片").Disabled(a.busy || a.pixels == nil).Chosen() {
 		a.startCrop()

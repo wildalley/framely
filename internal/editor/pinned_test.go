@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/wildalley/framely/internal/brand"
 	"github.com/wildalley/framely/internal/doc"
 )
 
@@ -133,5 +134,26 @@ func TestPinnedImageOpacityAndClickThrough(t *testing.T) {
 	a.SetClickThrough(false)
 	if a.ClickThrough() {
 		t.Fatal("click-through did not disable")
+	}
+}
+
+func TestGlassDockPinAndCloseButtonsDoNotPanic(t *testing.T) {
+	defer brand.SetGlass(false)
+	brand.SetGlass(true)
+
+	a, _ := textApp()
+	defer a.release()
+	dockTT := ui.NewTester(a.glassDockView, 840, 120)
+	if err := dockTT.Click("钉在屏幕上"); err != nil {
+		t.Fatal(err)
+	}
+	if a.usesExternalDock() {
+		t.Fatal("pinned or headless image must not report an active external dock")
+	}
+	if err := dockTT.Click("关闭图片"); err != nil {
+		t.Fatal(err)
+	}
+	if !a.closed {
+		t.Fatal("closing from glass dock did not close headless editor")
 	}
 }

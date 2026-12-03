@@ -80,6 +80,9 @@ func previewBeside(region, toolbar ui.Rect, width, height float32) (ui.Rect, boo
 }
 
 func (v *scrollWindow) openOverlay(display mygo.Display, region image.Rectangle, sourceSize image.Point) {
+	if sourceSize.X <= 0 || sourceSize.Y <= 0 {
+		return
+	}
 	b := display.Bounds
 	sx, sy := float32(b.Width)/float32(sourceSize.X), float32(b.Height)/float32(sourceSize.Y)
 	v.overlayRegion = ui.Rect{X: float32(region.Min.X) * sx, Y: float32(region.Min.Y) * sy, W: float32(region.Dx()) * sx, H: float32(region.Dy()) * sy}
@@ -106,7 +109,7 @@ func (v *scrollWindow) openOverlay(display mygo.Display, region image.Rectangle,
 		}
 	}
 	input := w.Bounds()
-	w.OnClose(func(*mygo.CloseEvent) { v.win.Close() })
+	w.OnClose(func(*mygo.CloseEvent) { v.closeFromOverlay() })
 	v.app.worker(func() {
 		timer := time.NewTimer(100 * time.Millisecond)
 		defer timer.Stop()
@@ -180,7 +183,7 @@ func (v *scrollWindow) overlayView(c *ui.Context) {
 		return
 	}
 	if c.Shortcut(0, ui.KeyEscape) {
-		v.win.Close()
+		v.closeFromOverlay()
 		return
 	}
 	if c.Shortcut(0, ui.KeyEnter) {
@@ -264,9 +267,21 @@ func (v *scrollWindow) overlayView(c *ui.Context) {
 	})
 }
 
+func (v *scrollWindow) closeFromOverlay() {
+	if v.win == nil {
+		return
+	}
+	win := v.win
+	win.Update(func() {
+		if !win.IsDestroyed() {
+			win.Close()
+		}
+	})
+}
+
 func (v *scrollWindow) overlayActions(c *ui.Context) {
 	if brand.GlassButton(c, ui.Button(c, "取消").Height(32).Padding(0, 10).Radius(8).Disabled(v.ending)).Clicked() {
-		v.win.Close()
+		v.closeFromOverlay()
 	}
 	if brand.GlassButton(c, ui.Button(c, "撤回").Height(32).Padding(0, 10).Radius(8).Disabled(!v.canUndo || v.ending)).Clicked() {
 		v.paused = true
@@ -287,12 +302,20 @@ func (v *scrollWindow) overlayActions(c *ui.Context) {
 	}
 }
 
-// A visible mode label also gives direct access to automatic-scroll settings
-// without adding another small action beside Pause/Finish.
+// A visible mode label toggles automatic/manual scrolling inline when pointer
+// control is available (Windows or authorized Linux), and opens automatic-scroll
+// settings otherwise.
 func (v *scrollWindow) modeControl(c *ui.Context, label string) {
 	t := c.Theme()
+	canToggle := v.autoGranted && !v.sourceEnded && !v.ending
+	ariaLabel := "自动滚动与权限设置"
+	tip := "打开自动滚动与权限设置"
+	if canToggle {
+		ariaLabel = "切换自动或手动滚动"
+		tip = "点击切换自动 / 手动滚动"
+	}
 	b := ui.Button(c.Key("scroll-mode-settings"), "").Grow(1).MinWidth(0).Height(32).Padding(0, 3).
-		Border(0, ui.Transparent).Radius(6).Label("自动滚动与权限设置")
+		Border(0, ui.Transparent).Radius(6).Label(ariaLabel).Tooltip(tip)
 	background := ui.Transparent
 	if b.Pressed() {
 		background = t.SurfacePressed
@@ -301,6 +324,12 @@ func (v *scrollWindow) modeControl(c *ui.Context, label string) {
 	}
 	b.Background(background).Children(func() { ui.Text(c, label).FontSize(12).FontWeight(600).SingleLine() })
 	if b.Clicked() {
-		v.openModeSettings()
+		if canToggle {
+			v.automatic = !v.automatic
+			v.invalidateOverlays()
+			v.send("mode")
+		} else {
+			v.openModeSettings()
+		}
 	}
 }

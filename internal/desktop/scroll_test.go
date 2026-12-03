@@ -282,3 +282,38 @@ func TestCompactScrollStatusShowsModeAndNeutralAlignmentNotice(t *testing.T) {
 		}
 	}
 }
+
+func TestShouldUseScrollOverlayMatchesWindowsAndLinux(t *testing.T) {
+	screen := &mygo.Display{Bounds: mygo.Rectangle{Width: 1920, Height: 1080}}
+	if !shouldUseScrollOverlay("windows", true, screen) {
+		t.Fatal("windows with capture-excluded floating support should use the scroll overlay")
+	}
+	if shouldUseScrollOverlay("windows", false, screen) {
+		t.Fatal("windows without capture exclusion must not open overlays inside capture")
+	}
+	if !shouldUseScrollOverlay("linux", false, screen) {
+		t.Fatal("linux with a matched display should use the scroll overlay")
+	}
+	if shouldUseScrollOverlay("linux", true, nil) || shouldUseScrollOverlay("windows", true, nil) {
+		t.Fatal("window-only capture without display geometry must not open display overlays")
+	}
+}
+
+func TestCompactScrollModeControlTogglesAutomaticWhenGranted(t *testing.T) {
+	v := &scrollWindow{
+		running:        true,
+		automatic:      true,
+		autoGranted:    true,
+		height:         2400,
+		overlayToolbar: ui.Rect{W: 420, H: 52},
+		commands:       make(chan scrollshot.Command, 4),
+	}
+	tt := ui.NewTester(v.overlayView, 420, 52)
+	if err := tt.Click("切换自动或手动滚动"); err != nil {
+		t.Fatal(err)
+	}
+	cmd := <-v.commands
+	if cmd.Kind != "mode" || cmd.Automatic || v.automatic {
+		t.Fatalf("expected manual mode toggle, got cmd=%+v automatic=%v", cmd, v.automatic)
+	}
+}

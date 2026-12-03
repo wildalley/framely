@@ -42,13 +42,12 @@ const (
 // Mutable fields are accessed on the UI thread. ctx and win do not change once
 // Open returns, so workers may safely use them to dispatch guarded results.
 type App struct {
-	win         *mygo.Window
-	dockWin     *mygo.Window
-	dockClosing bool
-	ctx         context.Context
-	cancel      context.CancelFunc
-	closed      bool
-	cfg         config.Config
+	win     *mygo.Window
+	dockWin *mygo.Window
+	ctx     context.Context
+	cancel  context.CancelFunc
+	closed  bool
+	cfg     config.Config
 
 	image    *doc.Image
 	pixels   *image.RGBA
@@ -153,10 +152,16 @@ func (a *App) Open(parent context.Context, picture Picture, target *mygo.Rectang
 	a.cancel()
 	a.ctx, a.cancel = context.WithCancel(parent)
 	a.loadPicture(picture, target)
+	startPinned := picture.Pick().Action == PickPin
+	minW, minH := a.minWindowWidth(), a.minWindowHeight()
+	if startPinned {
+		a.pinned, a.selected, a.tool, a.panel = true, "", doc.ToolSelect, PanelNone
+		minW, minH = pinMinSize, pinMinSize
+	}
 	a.win = mygo.NewWindow(mygo.WindowOptions{
-		Title: a.title + " — " + brand.Name, Width: a.minWindowWidth(), Height: a.minWindowHeight(),
-		MinWidth: a.minWindowWidth(), MinHeight: a.minWindowHeight(), UseContentSize: true,
-		Frameless: true, DisableMaximize: true, DisableFullScreen: true,
+		Title: a.title + " — " + brand.Name, Width: minW, Height: minH,
+		MinWidth: minW, MinHeight: minH, UseContentSize: true,
+		Frameless: true, AlwaysOnTop: startPinned, DisableMaximize: true, DisableFullScreen: true,
 		Hidden: true, Content: ui.View(a.view),
 	})
 	a.win.OnClose(func(e *mygo.CloseEvent) {
@@ -171,8 +176,12 @@ func (a *App) Open(parent context.Context, picture Picture, target *mygo.Rectang
 		a.syncDockAnchor(w, h)
 	})
 	a.win.OnFocus(func() { a.syncExternalDock() })
-	a.zoom = a.fitZoom()
-	a.fitWindow(true)
+	if startPinned {
+		a.applyPinPlacement()
+	} else {
+		a.zoom = a.fitZoom()
+		a.fitWindow(true)
+	}
 	withActivationToken(token, a.Show)
 	return a.win
 }
@@ -293,6 +302,22 @@ func (a *App) accept(fn func()) {
 
 func (a *App) later(fn func()) { mygo.RunOnMain(func() { a.accept(fn) }) }
 
+// deferUI runs fn on the next main-loop turn (after any active ui.View frame
+// finishes) so window-level mutations such as hiding/closing a Flyout or
+// resizing/repositioning a window never execute synchronously mid-render.
+// In headless tests (where a.win == nil), fn runs immediately.
+func (a *App) deferUI(fn func()) {
+	if a.win != nil {
+		a.win.Update(func() {
+			if !a.closed {
+				fn()
+			}
+		})
+		return
+	}
+	fn()
+}
+
 func (a *App) toast(message string) {
 	if a.closed {
 		return
@@ -315,19 +340,28 @@ func (a *App) Show() {
 // Close discards this image immediately. There is no project or hidden image
 // window to restore, and a close never asks about unsaved annotations.
 func (a *App) Close() {
-	if a.win != nil {
+	if a.win == nil {
+		a.release()
+		return
+	}
+	win := a.win
+	// Defer closing past any active ui.View frame: hiding a Flyout mid-draw on
+	// Linux bypasses MyGo's GL-render guard, and Wayland requires the child
+	// popup to unmap before its parent toplevel closes.
+	win.Update(func() {
 		if a.dockWin != nil {
-			// Unmap and close the child Wayland popup before destroying the
-			// parent toplevel so GDK never unmaps a parent with a live popup.
 			a.closeExternalDock()
-			win := a.win
-			mygo.RunOnMain(func() { win.Close() })
+			win.Update(func() {
+				if !win.IsDestroyed() {
+					win.Close()
+				}
+			})
 			return
 		}
-		a.win.Close()
-	} else {
-		a.release()
-	}
+		if !win.IsDestroyed() {
+			win.Close()
+		}
+	})
 }
 
 func (a *App) fitZoom() float64 {

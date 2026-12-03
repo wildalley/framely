@@ -79,7 +79,6 @@ func (a *App) closeExternalDock() {
 	if a.dockWin == nil {
 		return
 	}
-	a.dockClosing = true
 	dock := a.dockWin
 	a.dockWin = nil
 	dock.Hide()
@@ -87,13 +86,11 @@ func (a *App) closeExternalDock() {
 }
 
 func (a *App) syncExternalDock() {
-	if a.closed || a.dockClosing || a.win == nil {
+	if a.closed || a.win == nil {
 		return
 	}
 	if !a.usesExternalDock() {
-		if a.dockWin != nil {
-			a.dockWin.Hide()
-		}
+		a.closeExternalDock()
 		return
 	}
 	w, h := a.win.ContentSize()
@@ -105,7 +102,7 @@ func (a *App) syncExternalDock() {
 		area := a.workArea()
 		maxW := max(minWidth+44, area.Width-24)
 		dockW := min(840, maxW)
-		a.dockWin = mygo.NewFlyout(mygo.FlyoutOptions{
+		dock := mygo.NewFlyout(mygo.FlyoutOptions{
 			Parent:     a.win,
 			Anchor:     anchor,
 			Placement:  mygo.PlacementBottom,
@@ -121,9 +118,10 @@ func (a *App) syncExternalDock() {
 			Hidden:     true,
 			Content:    ui.View(a.glassDockView),
 		})
-		makeWindowTransparent(a.dockWin)
-		a.dockWin.OnClose(func(e *mygo.CloseEvent) {
-			if !a.closed && !a.dockClosing {
+		a.dockWin = dock
+		makeWindowTransparent(dock)
+		dock.OnClose(func(e *mygo.CloseEvent) {
+			if !a.closed && a.dockWin == dock {
 				e.PreventDefault()
 			}
 		})

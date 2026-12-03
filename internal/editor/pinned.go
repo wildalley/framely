@@ -42,7 +42,7 @@ func (a *App) pinnedView(c *ui.Context) {
 		switch ev.Kind {
 		case ui.InputPointerDown:
 			if ev.Button == 0 && ev.Clicks >= 2 {
-				a.TogglePin()
+				a.deferUI(a.TogglePin)
 				return true
 			}
 		case ui.InputScroll:
@@ -93,7 +93,7 @@ func (a *App) pinCapsule(c *ui.Context, ww float32) {
 		brand.ApplyGlass(body, 0.12, t.Background.Alpha(.94), t.Border)
 		body.Children(func() {
 			if iconButton(c, "pin-edit", iconPen, "编辑（双击图片）", false).Radius(16).Clicked() {
-				a.TogglePin()
+				a.deferUI(a.TogglePin)
 			}
 			if iconButton(c, "pin-copy", iconCopy, "复制图片 ("+commandKey()+"+C)", a.busy).Radius(16).Clicked() {
 				a.Copy()
@@ -212,12 +212,13 @@ func (a *App) TogglePin() {
 			a.win.SetOpacity(1)
 		}
 	}
-	if a.pinned && a.dockWin != nil {
-		a.dockWin.Hide()
+	if a.pinned {
+		a.closeExternalDock()
 	}
 	a.win.SetAlwaysOnTop(a.pinned)
 	a.fitWindow(false)
 	a.syncExternalDock()
+	a.win.Invalidate()
 	if a.OnPinState != nil {
 		a.OnPinState()
 	}
@@ -231,6 +232,22 @@ func (a *App) TogglePin() {
 	a.win.SetPosition(x-ox, y-oy)
 }
 
+// applyPinPlacement sizes and positions a pinned window over its original
+// screenshot selection, or centers it at fitZoom when no selection exists.
+func (a *App) applyPinPlacement() {
+	sel := a.selection
+	if sel == nil || sel.Size.X <= 0 || sel.Size.Y <= 0 || sel.Region.Empty() {
+		a.zoom = a.fitZoom()
+		a.fitWindow(true)
+		return
+	}
+	sx := float64(sel.Display.Width) / float64(sel.Size.X)
+	sy := float64(sel.Display.Height) / float64(sel.Size.Y)
+	a.zoom = roundZoom(clamp(float64(sel.Region.Dx())*sx/float64(a.image.Width), minZoom, maxZoom))
+	a.fitWindow(false)
+	a.win.SetPosition(sel.Display.X+int(math.Round(float64(sel.Region.Min.X)*sx)), sel.Display.Y+int(math.Round(float64(sel.Region.Min.Y)*sy)))
+}
+
 // PinInPlace pins a fresh screenshot over the region it was taken from, at
 // the size it showed there. Without a known region it pins in place.
 func (a *App) PinInPlace() {
@@ -239,18 +256,22 @@ func (a *App) PinInPlace() {
 	}
 	sel := a.selection
 	if sel == nil || sel.Size.X <= 0 || sel.Size.Y <= 0 || sel.Region.Empty() {
-		a.TogglePin()
+		if !a.pinned {
+			a.TogglePin()
+		}
 		return
 	}
-	sx := float64(sel.Display.Width) / float64(sel.Size.X)
-	sy := float64(sel.Display.Height) / float64(sel.Size.Y)
 	a.finishEditing()
-	a.zoom = roundZoom(clamp(float64(sel.Region.Dx())*sx/float64(a.image.Width), minZoom, maxZoom))
 	a.pinned, a.selected, a.tool, a.panel = true, "", doc.ToolSelect, PanelNone
+	a.panX, a.panY, a.panning, a.userZoomed = 0, 0, false, false
+	a.closeExternalDock()
 	a.win.SetMinimumSize(pinMinSize, pinMinSize)
 	a.win.SetAlwaysOnTop(true)
-	a.fitWindow(false)
-	a.win.SetPosition(sel.Display.X+int(math.Round(float64(sel.Region.Min.X)*sx)), sel.Display.Y+int(math.Round(float64(sel.Region.Min.Y)*sy)))
+	a.applyPinPlacement()
+	a.win.Invalidate()
+	if a.OnPinState != nil {
+		a.OnPinState()
+	}
 }
 
 // UseTool starts the image window with an annotation tool chosen.

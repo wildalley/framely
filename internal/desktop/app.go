@@ -295,8 +295,6 @@ func (s *application) showPicture(picture editor.Picture, target *mygo.Rectangle
 		s.images = append(s.images, image)
 		s.refreshTray()
 		switch choice.Action {
-		case editor.PickPin:
-			image.PinInPlace()
 		case editor.PickSave:
 			image.Export()
 		case editor.PickEdit:

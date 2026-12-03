@@ -71,12 +71,16 @@ func (v *scrollWindow) runScrollCapture(ctx context.Context, request scrollReque
 	v.later(func() { v.showScrollPicture(picture, err) })
 }
 
+func shouldUseScrollOverlay(goos string, floating bool, screen *mygo.Display) bool {
+	return screen != nil && (goos == "linux" || floating)
+}
+
 func (v *scrollWindow) scrollStarted(prepared *scrollCapture) string {
 	v.busy, v.running, v.autoGranted, v.notice = false, true, prepared.automatic || runtime.GOOS == "windows", ""
 	if prepared.screen != nil {
 		v.display = *prepared.screen
 	}
-	if runtime.GOOS == "linux" && prepared.screen != nil {
+	if shouldUseScrollOverlay(runtime.GOOS, v.floating, prepared.screen) {
 		v.openOverlay(*prepared.screen, prepared.region, prepared.size)
 	} else if capture.StreamSourceType(prepared.Stream) == 2 {
 		v.floating = true // A controller is never part of a window-only stream.
