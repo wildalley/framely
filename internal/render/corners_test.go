@@ -77,3 +77,23 @@ func TestRoundedLongImageKeepsItsFullResolution(t *testing.T) {
 		t.Fatalf("long image rounding: bounds=%v bottom=%v corner=%v", out.Rect, out.RGBAAt(32, 8999), out.RGBAAt(0, 8999))
 	}
 }
+
+func TestFlattenWithEffectsReusesCachedBlur(t *testing.T) {
+	src := gray(100, 80, 40)
+	cachedBlur := gray(100, 80, 220)
+	style := doc.DefaultStyle(doc.ToolMosaic)
+	style.Blur = true
+	a := doc.New(doc.ToolMosaic, doc.Point{X: 20, Y: 20}, style)
+	a.Width, a.Height = 60, 40
+
+	out, err := FlattenWithEffects(src, nil, cachedBlur, []doc.Annotation{a}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := out.RGBAAt(50, 40).R; got < 200 {
+		t.Fatalf("expected cached blur pixel (~220) inside blur region, got %d", got)
+	}
+	if got := out.RGBAAt(5, 5).R; got > 60 {
+		t.Fatalf("expected source pixel (~40) outside blur region, got %d", got)
+	}
+}

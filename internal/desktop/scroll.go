@@ -76,13 +76,17 @@ func (s *application) showScrollForSelection(selection *editor.ScreenSelection) 
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
 	v := &scrollWindow{app: s, ctx: ctx, cancel: cancel, commands: make(chan scrollshot.Command, 8), loading: true, holdsCapture: true, display: mygo.Screen.DisplayNearestPoint(mygo.Screen.CursorScreenPoint())}
-	if selection != nil && selection.Region.Dx() >= 80 && selection.Region.Dy() >= 160 {
-		for _, display := range mygo.Screen.Displays() {
-			if display.Bounds == selection.Display {
-				copy := *selection
-				v.reuse, v.display = &copy, display
-				break
+	if selection != nil {
+		if selection.Region.Dx() >= 80 && selection.Region.Dy() >= 160 {
+			for _, display := range mygo.Screen.Displays() {
+				if display.Bounds == selection.Display {
+					copy := *selection
+					v.reuse, v.display = &copy, display
+					break
+				}
 			}
+		} else {
+			v.notice = "上次选区过小（长截图至少需要 80 × 160 px），请重新框选。"
 		}
 	}
 	s.scroll = v

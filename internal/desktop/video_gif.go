@@ -207,6 +207,7 @@ func (v *videoWindow) exportGIF() {
 			v.exporting = false
 			v.exportCancel = nil
 			v.app.refreshTray()
+			v.app.scheduleIdleTrim()
 			if v.quitAfter {
 				mygo.App.Quit()
 				return

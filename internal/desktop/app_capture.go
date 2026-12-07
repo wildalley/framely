@@ -198,14 +198,20 @@ func (s *application) captureWithActivation(token string, mode captureMode) {
 			selection, _ := editor.ScreenSelectionFromDesktop(choice.Region, choice.Target, displays, full.Bounds())
 			return picture.WithScreenSelection(selection).WithPick(choice), choice.Target, "", err
 		}
-		data, choice, selection, remaining, err := grab(ctx, token, opts)
+		pixels, data, choice, selection, remaining, err := grab(ctx, token, opts)
 		if err != nil {
 			return editor.Picture{}, nil, "", err
 		}
 		if choice.Action == editor.PickCopy {
 			return editor.Picture{}.WithPick(choice), choice.Target, remaining, nil
 		}
-		picture, err := editor.DecodePicture(data, "截图 "+time.Now().Format("15-04-05"))
+		title := "截图 " + time.Now().Format("15-04-05")
+		var picture editor.Picture
+		if pixels != nil {
+			picture, err = editor.PictureFromPixels(pixels, title)
+		} else {
+			picture, err = editor.DecodePicture(data, title)
+		}
 		return picture.WithScreenSelection(selection).WithPick(choice), choice.Target, remaining, err
 	}, func() {
 		for _, win := range hidden {
@@ -221,29 +227,50 @@ func (s *application) captureWithActivation(token string, mode captureMode) {
 	}, present)
 }
 
+func captureLinuxDesktop(ctx context.Context) (*image.RGBA, error) {
+	raw, err := capture.ScreenshotContext(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	return capture.Decode(raw)
+}
+
 // First-use capture uses the system selector without opening a fake editor
 // just to focus a permission prompt. Once granted, use Framely's own picker.
-func grab(ctx context.Context, token string, opts editor.PickOptions) ([]byte, editor.Pick, *editor.ScreenSelection, string, error) {
+func grab(ctx context.Context, token string, opts editor.PickOptions) (*image.RGBA, []byte, editor.Pick, *editor.ScreenSelection, string, error) {
 	if runtime.GOOS != "linux" {
 		data, err := capture.SystemContext(ctx, mygo.Clipboard.ReadImage)
-		return data, editor.Pick{}, nil, token, err
+		return nil, data, editor.Pick{}, nil, token, err
 	}
 	if capture.ScreenshotAccessContext(ctx) == capture.AccessGranted {
-		full, err := capture.ScreenshotContext(ctx, false)
+		full, err := captureLinuxDesktop(ctx)
 		if err == nil {
-			data, choice, selection, pickErr := editor.PickRegion(ctx, full, token, opts)
+			var displays []mygo.Display
+			mygo.RunOnMain(func() { displays = mygo.Screen.Displays() })
+			choice, pickErr := editor.PickScreen(ctx, full, displays, token, opts)
 			// The token activated the picker; it must not be used a second time.
 			token = ""
-			if pickErr == nil || cancelled(pickErr) || ctx.Err() != nil {
-				return data, choice, selection, token, pickErr
+			if pickErr == nil {
+				selection, _ := editor.ScreenSelectionFromDesktop(choice.Region, choice.Target, displays, full.Bounds())
+				if choice.Action == editor.PickCopy {
+					return nil, nil, choice, selection, token, nil
+				}
+				pixels, cropErr := capture.CropPixels(full, choice.Region)
+				if cropErr == nil {
+					return pixels, nil, choice, selection, token, nil
+				}
+				pickErr = cropErr
+			}
+			if cancelled(pickErr) || ctx.Err() != nil {
+				return nil, nil, choice, nil, token, pickErr
 			}
 			log.Printf(brand.Name+": region picker: %v; using system selector", pickErr)
 		} else if cancelled(err) || ctx.Err() != nil {
-			return nil, editor.Pick{}, nil, token, err
+			return nil, nil, editor.Pick{}, nil, token, err
 		}
 	}
 	data, err := capture.ScreenshotContext(ctx, true)
-	return data, editor.Pick{}, nil, token, err
+	return nil, data, editor.Pick{}, nil, token, err
 }
 
 // presentPick does what the region picker chose with a fresh screenshot.

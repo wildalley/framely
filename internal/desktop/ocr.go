@@ -294,7 +294,10 @@ func (s *application) startOCRMode(cancel context.CancelFunc, startTab int) (fun
 				next = prepareOCRText(r.Text())
 				tbl = r.Table()
 			}
-			dispatch(func() { v.finishPreparedWithTable(r, err, next, tbl) })
+			dispatch(func() {
+				v.finishPreparedWithTable(r, err, next, tbl)
+				s.scheduleIdleTrim()
+			})
 		}
 }
 

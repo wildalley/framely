@@ -24,7 +24,7 @@ func (a *App) recognizeWith(region, asTable bool) {
 	a.ocrRunning = true
 	list := annotationSnapshot(a.history.Present())
 	a.ensureMosaicFor(list)
-	px, mosaic := a.pixels, a.mosaicPx
+	px, mosaic, blur := a.pixels, a.mosaicPx, a.blurPx
 	ratio := a.history.ImageCornerRatio()
 	lease := a.lease.Retain()
 	go func() {
@@ -55,7 +55,7 @@ func (a *App) recognizeWith(region, asTable bool) {
 				if err := ctx.Err(); err != nil {
 					return nil, err
 				}
-				return render.FlattenRegion(px, mosaic, list, ratio, r)
+				return render.FlattenRegionWithBlur(px, mosaic, blur, list, ratio, r)
 			}, progress)
 		}
 		if complete != nil {

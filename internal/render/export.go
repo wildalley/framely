@@ -65,12 +65,24 @@ func Flatten(src, mosaic *image.RGBA, list []doc.Annotation) (*image.RGBA, error
 // FlattenWithCorners clips both pixels and annotations, preserving alpha for
 // PNG/WebP. JPEG encoding composites those transparent corners on white.
 func FlattenWithCorners(src, mosaic *image.RGBA, list []doc.Annotation, ratio float64) (*image.RGBA, error) {
-	return FlattenRegion(src, mosaic, list, ratio, src.Bounds())
+	return FlattenWithEffects(src, mosaic, nil, list, ratio)
+}
+
+// FlattenWithEffects is like FlattenWithCorners, reusing a precomputed blur
+// image when provided instead of recomputing Gaussian blur on every export.
+func FlattenWithEffects(src, mosaic, blur *image.RGBA, list []doc.Annotation, ratio float64) (*image.RGBA, error) {
+	return FlattenRegionWithBlur(src, mosaic, blur, list, ratio, src.Bounds())
 }
 
 // FlattenRegion renders only the requested pixels while retaining the full
 // scene's annotation and corner coordinates, including privacy masks.
 func FlattenRegion(src, mosaic *image.RGBA, list []doc.Annotation, ratio float64, region image.Rectangle) (*image.RGBA, error) {
+	return FlattenRegionWithBlur(src, mosaic, nil, list, ratio, region)
+}
+
+// FlattenRegionWithBlur renders only the requested pixels, reusing a
+// precomputed blur image when available.
+func FlattenRegionWithBlur(src, mosaic, blur *image.RGBA, list []doc.Annotation, ratio float64, region image.Rectangle) (*image.RGBA, error) {
 	b := src.Bounds()
 	region = region.Intersect(b)
 	if region.Empty() {
@@ -103,7 +115,10 @@ func FlattenRegion(src, mosaic *image.RGBA, list []doc.Annotation, ratio float64
 		s.Mosaic = ui.NewBitmap(mosaic).Pixelated()
 	}
 	if needBlur {
-		blurred := Blur(src)
+		blurred := blur
+		if blurred == nil {
+			blurred = Blur(src)
+		}
 		if blurred == nil {
 			return nil, ErrMosaicUnavailable
 		}

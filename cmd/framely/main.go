@@ -4,9 +4,10 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/wildalley/framely/internal/brand"
 	"os"
+	"runtime/debug"
 
+	"github.com/wildalley/framely/internal/brand"
 	"github.com/wildalley/framely/internal/desktop"
 )
 
@@ -27,6 +28,11 @@ const usage = `Framely 取景 — 截图、贴图、长截图、录屏、离线�
 `
 
 func main() {
+	if os.Getenv("GOGC") == "" {
+		// Resident tray utility: keep steady-state Go heap compact after
+		// transient multi-megabyte full-desktop screenshot spikes.
+		debug.SetGCPercent(40)
+	}
 	launch, err := desktop.ParseArgs(os.Args[1:])
 	if errors.Is(err, flag.ErrHelp) {
 		fmt.Print(usage)

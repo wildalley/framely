@@ -1,20 +1,33 @@
-//go:build linux && cgo
+//go:build linux
 
 package desktop
 
-/*
-#ifdef __GLIBC__
-#include <malloc.h>
-#endif
+import (
+	"sync"
 
-static void framely_trim_c_heap(void) {
-#ifdef __GLIBC__
-	malloc_trim(0);
-#endif
-}
-*/
-import "C"
+	"github.com/ebitengine/purego"
+)
 
+var (
+	libcTrimOnce sync.Once
+	libcTrimFn   func(uintptr) int32
+)
+
+// trimNativeMemory calls glibc malloc_trim(0) via purego so CGO_ENABLED=0
+// release builds still return freed GTK3/Cairo/GL C-heap arenas back to Linux.
 func trimNativeMemory() {
-	C.framely_trim_c_heap()
+	libcTrimOnce.Do(func() {
+		lib, err := purego.Dlopen("libc.so.6", purego.RTLD_LAZY|purego.RTLD_GLOBAL)
+		if err != nil {
+			return
+		}
+		sym, err := purego.Dlsym(lib, "malloc_trim")
+		if err != nil || sym == 0 {
+			return
+		}
+		purego.RegisterFunc(&libcTrimFn, sym)
+	})
+	if libcTrimFn != nil {
+		libcTrimFn(0)
+	}
 }

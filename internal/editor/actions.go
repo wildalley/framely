@@ -24,7 +24,7 @@ func withExtension(path, ext string) string {
 func (a *App) snapshot() func() ([]byte, error) {
 	list := annotationSnapshot(a.history.Present())
 	a.ensureMosaicFor(list)
-	px, mosaic := a.pixels, a.mosaicPx
+	px, mosaic, blur := a.pixels, a.mosaicPx, a.blurPx
 	ratio := a.history.ImageCornerRatio()
 	beautify := a.beautify
 	ctx := a.ctx
@@ -34,7 +34,7 @@ func (a *App) snapshot() func() ([]byte, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		img, err := render.FlattenWithCorners(px, mosaic, list, ratio)
+		img, err := render.FlattenWithEffects(px, mosaic, blur, list, ratio)
 		if err != nil {
 			return nil, err
 		}
@@ -67,7 +67,7 @@ func (a *App) QuickSave() {
 	format, quality, title, ctx := a.exportFormat, a.exportQuality, a.title, a.ctx
 	list := annotationSnapshot(a.history.Present())
 	a.ensureMosaicFor(list)
-	px, mosaic := a.pixels, a.mosaicPx
+	px, mosaic, blur := a.pixels, a.mosaicPx, a.blurPx
 	ratio := a.history.ImageCornerRatio()
 	beautify := a.beautify
 	lease := a.lease.Retain()
@@ -79,7 +79,7 @@ func (a *App) QuickSave() {
 		var savedPath string
 		err := os.MkdirAll(dir, 0o755)
 		if err == nil {
-			img, flatErr := render.FlattenWithCorners(px, mosaic, list, ratio)
+			img, flatErr := render.FlattenWithEffects(px, mosaic, blur, list, ratio)
 			err = flatErr
 			if err == nil {
 				img = render.ApplyBeautify(img, beautify)
@@ -141,7 +141,7 @@ func (a *App) Export() {
 			}
 			list := annotationSnapshot(a.history.Present())
 			a.ensureMosaicFor(list)
-			px, mosaic := a.pixels, a.mosaicPx
+			px, mosaic, blur := a.pixels, a.mosaicPx, a.blurPx
 			ratio := a.history.ImageCornerRatio()
 			beautify := a.beautify
 			lease := a.lease.Retain()
@@ -150,7 +150,7 @@ func (a *App) Export() {
 				if ctx.Err() != nil {
 					return
 				}
-				img, err := render.FlattenWithCorners(px, mosaic, list, ratio)
+				img, err := render.FlattenWithEffects(px, mosaic, blur, list, ratio)
 				var data []byte
 				if err == nil {
 					img = render.ApplyBeautify(img, beautify)
