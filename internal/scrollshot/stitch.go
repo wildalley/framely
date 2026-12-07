@@ -105,11 +105,16 @@ func (s *Stitcher) Add(frame *image.RGBA) (Outcome, error) {
 	if len(columns) < 4 {
 		return Outcome{Duplicate: true, Height: s.height}, nil
 	}
-	top, bottom := s.top, s.bottom
+	stepTop, stepBottom := stationaryEdges(a, b, columns)
+	top, bottom := max(s.top, stepTop), max(s.bottom, stepBottom)
 	if len(s.chunks) == 1 && s.last == nil {
-		top, bottom = stationaryEdges(a, b)
+		top, bottom = stepTop, stepBottom
 	}
 	forward := match(a, b, columns, top, bottom)
+	if !forward.valid && (top > s.top || bottom > s.bottom) {
+		top, bottom = s.top, s.bottom
+		forward = match(a, b, columns, top, bottom)
+	}
 	reverse := match(b, a, columns, top, bottom)
 	if reverse.valid && !reverse.ambiguous && (!forward.valid || reverse.score+1 < forward.score) {
 		return Outcome{Height: s.height}, ErrReverse
@@ -129,7 +134,12 @@ func (s *Stitcher) Add(frame *image.RGBA) (Outcome, error) {
 	// Replace the overlapping tail at a seam inside the moving content.
 	// Keeping only a newly revealed bottom strip duplicates sticky footers
 	// and can cut through rows when blank row padding is mistaken for a bar.
-	seam := (max(top, h/10) + h - max(bottom, h/12) - delta) / 2
+	loSeam := max(top, h/10)
+	hiSeam := h - max(bottom, h/12) - delta
+	seam := (loSeam + hiSeam) / 2
+	if hiSeam >= top {
+		seam = max(top, min(hiSeam, seam))
+	}
 	cut := s.height - h + seam + delta
 	// Retain only the stationary strips from the first viewport, not the entire
 	// first screenshot. Shrink top-viewport sidebar bounds only while the new
@@ -145,7 +155,9 @@ func (s *Stitcher) Add(frame *image.RGBA) (Outcome, error) {
 		topLeft, topRight = s.left, s.right
 	}
 	s.chunks = s.prefix(cut)
-	s.top, s.bottom = top, bottom
+	if len(s.last.chunks) == 1 && s.last.height == h {
+		s.top, s.bottom = top, bottom
+	}
 	if topLeft != s.left || topRight != s.right {
 		s.sidebarFill = [2]color.RGBA{
 			sidebarBackground(s.sidebarFrame, 0, topLeft),
@@ -328,43 +340,68 @@ func (t tiled) rgbaAt(x, y int) color.RGBA {
 }
 
 // scrollbarStrip recognizes only a narrow neutral thumb at the right edge,
-// with a long light track around it. Text, colored graphics and full-height
-// borders do not qualify. Filling from the neighboring gutter keeps width
-// unchanged and prevents multiple thumb fragments in the finished image.
+// with a long uniform light or dark track around it. Text, colored graphics
+// and full-height borders do not qualify. Filling from the neighboring gutter
+// keeps width unchanged and prevents multiple thumb fragments in the finished image.
 func scrollbarStrip(frame *image.RGBA) image.Rectangle {
 	w, h := frame.Rect.Dx(), frame.Rect.Dy()
 	if w < 80 || h < 160 {
 		return image.Rectangle{}
 	}
-	type column struct{ x, top, length int }
+	type column struct {
+		x, top, length int
+		dark           bool
+	}
 	var columns []column
 	for x := max(2, w-56); x < w; x++ {
-		start, run, bestTop, best, light := 0, 0, 0, 0, 0
+		lightStart, lightRun, lightBestTop, lightBest, lightTrack := 0, 0, 0, 0, 0
+		darkStart, darkRun, darkBestTop, darkBest, darkTrack := 0, 0, 0, 0, 0
 		for y := range h {
 			c := frame.RGBAAt(frame.Rect.Min.X+x, frame.Rect.Min.Y+y)
-			neutral := abs(int(c.R)-int(c.G)) <= 5 && abs(int(c.R)-int(c.B)) <= 5
+			neutral := abs(int(c.R)-int(c.G)) <= 14 && abs(int(c.R)-int(c.B)) <= 14 && abs(int(c.G)-int(c.B)) <= 14
 			if neutral && c.R >= 232 {
-				light++
+				lightTrack++
+			}
+			if neutral && c.R <= 48 {
+				darkTrack++
 			}
 			if neutral && c.R >= 70 && c.R <= 210 {
-				if run == 0 {
-					start = y
+				if lightRun == 0 {
+					lightStart = y
 				}
-				run++
-				if run > best {
-					bestTop, best = start, run
+				lightRun++
+				if lightRun > lightBest {
+					lightBestTop, lightBest = lightStart, lightRun
 				}
 			} else {
-				run = 0
+				lightRun = 0
+			}
+			if neutral && c.R >= 60 && c.R <= 175 {
+				if darkRun == 0 {
+					darkStart = y
+				}
+				darkRun++
+				if darkRun > darkBest {
+					darkBestTop, darkBest = darkStart, darkRun
+				}
+			} else {
+				darkRun = 0
 			}
 		}
-		if light >= h/4 && best >= max(32, h/20) && best < h*3/4 {
-			columns = append(columns, column{x, bestTop, best})
+		minThumb, maxThumb := max(32, h/20), h*3/4
+		if lightTrack >= h/4 && lightBest >= minThumb && lightBest < maxThumb {
+			columns = append(columns, column{x: x, top: lightBestTop, length: lightBest})
+		} else if darkTrack >= h/4 && darkBest >= minThumb && darkBest < maxThumb {
+			columns = append(columns, column{x: x, top: darkBestTop, length: darkBest, dark: true})
 		}
 	}
 	for i := 0; i < len(columns); {
 		j := i + 1
-		for j < len(columns) && columns[j].x == columns[j-1].x+1 && abs(columns[j].top-columns[i].top) <= 3 && abs(columns[j].length-columns[i].length) <= 6 {
+		for j < len(columns) &&
+			columns[j].dark == columns[i].dark &&
+			columns[j].x == columns[j-1].x+1 &&
+			abs(columns[j].top-columns[i].top) <= 3 &&
+			abs(columns[j].length-columns[i].length) <= 6 {
 			j++
 		}
 		if j-i >= 3 && j-i <= 16 {
@@ -452,18 +489,47 @@ func rowError(a, b features, ay, by int, cols []int) float64 {
 	}
 	return float64(sum) / float64(max(1, count))
 }
-func stationaryEdges(a, b features) (int, int) {
-	cols := make([]int, a.n)
-	for i := range cols {
-		cols[i] = i
+func stationaryEdges(a, b features, cols []int) (int, int) {
+	if len(cols) == 0 {
+		cols = make([]int, a.n)
+		for i := range cols {
+			cols[i] = i
+		}
 	}
-	top, bottom := 0, 0
-	for top < a.h/4 && rowError(a, b, top, top, cols) < 1.5 {
-		top++
+	limit := a.h / 4
+	scan := func(rowAt func(i int) int) int {
+		edge := 0
+		for edge < limit {
+			if rowError(a, b, rowAt(edge), rowAt(edge), cols) < 1.5 {
+				edge++
+				continue
+			}
+			// Bridge a tiny 1-2px dynamic sliver (e.g. top loading bar or border
+			// highlight) only when at least 8 contiguous stationary rows follow.
+			bridged := false
+			for skip := 1; skip <= 2 && edge+skip+8 <= limit; skip++ {
+				ok := true
+				for k := range 8 {
+					r := rowAt(edge + skip + k)
+					if rowError(a, b, r, r, cols) >= 1.5 {
+						ok = false
+						break
+					}
+				}
+				if ok {
+					edge += skip + 8
+					bridged = true
+					break
+				}
+			}
+			if !bridged {
+				break
+			}
+		}
+		return edge
 	}
-	for bottom < a.h/4 && rowError(a, b, a.h-bottom-1, a.h-bottom-1, cols) < 1.5 {
-		bottom++
-	}
+	top := scan(func(i int) int { return i })
+	bottom := scan(func(i int) int { return a.h - i - 1 })
 	return top, bottom
 }
 

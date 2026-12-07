@@ -507,3 +507,99 @@ func TestLateAppearingRightRailBelowWideHeaderIsKeptOnce(t *testing.T) {
 		t.Fatalf("late-appearing fixed button repeated %d times (want <= 1)", bands)
 	}
 }
+
+func TestDarkModeScrollbarThumbFragmentsAreRemoved(t *testing.T) {
+	page := document(200, 1000)
+	s := New()
+	darkTrack := color.RGBA{24, 24, 28, 255}
+	darkThumb := color.RGBA{104, 104, 110, 255}
+	for _, at := range []int{0, 45, 95, 127} {
+		frame := viewport(page, at, 240, 20, 16)
+		draw.Draw(frame, image.Rect(188, 0, 196, 276), image.NewUniform(darkTrack), image.Point{}, draw.Src)
+		draw.Draw(frame, image.Rect(190, 25+at/2, 196, 105+at/2), image.NewUniform(darkThumb), image.Point{}, draw.Src)
+		if _, err := s.Add(frame); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s.scrollbar.Empty() {
+		t.Fatal("dark-mode scrollbar was not recognized")
+	}
+	got := s.Flatten()
+	if got.Rect.Dx() != 200 || got.Rect.Dy() != 403 {
+		t.Fatalf("unexpected dark scrollbar output size: %v", got.Bounds())
+	}
+	for y := range got.Rect.Dy() {
+		for x := s.scrollbar.Min.X; x < s.scrollbar.Max.X; x++ {
+			if got.RGBAAt(x, y) != got.RGBAAt(s.scrollbar.Min.X-2, y) {
+				t.Fatalf("dark scrollbar fragment remained at (%d,%d)", x, y)
+			}
+		}
+	}
+}
+
+func TestLateAppearingStickyHeaderIsNotDuplicated(t *testing.T) {
+	// Frame 0->1 has no sticky header (hero section scrolls normally);
+	// from frame 1 onward a tall 105px sticky navbar (with a 2px dynamic
+	// progress sliver at y=0..1) locks onto the top of a 500px viewport.
+	const (
+		w       = 360
+		h       = 500
+		headerH = 105
+	)
+	page := document(w, 2600)
+	headerAccent := color.RGBA{230, 60, 40, 255}
+	// Make sure random document noise never collides with headerAccent.
+	for y := range page.Rect.Dy() {
+		for x := range w {
+			if page.RGBAAt(x, y) == headerAccent {
+				page.SetRGBA(x, y, color.RGBA{100, 100, 100, 255})
+			}
+		}
+	}
+	makeFrame := func(at int, withSticky bool, step int) *image.RGBA {
+		out := image.NewRGBA(image.Rect(0, 0, w, h))
+		draw.Draw(out, out.Bounds(), page, image.Pt(0, at), draw.Src)
+		if withSticky {
+			draw.Draw(out, image.Rect(0, 0, w, headerH), image.NewUniform(color.RGBA{250, 250, 252, 255}), image.Point{}, draw.Src)
+			// 2px dynamic top reading-progress bar that grows on every step.
+			draw.Draw(out, image.Rect(0, 0, min(w, (step+1)*60), 2), image.NewUniform(color.RGBA{37, 99, 235, 255}), image.Point{}, draw.Src)
+			// Distinct horizontal accent band inside the sticky navbar.
+			draw.Draw(out, image.Rect(20, 40, w-20, 70), image.NewUniform(headerAccent), image.Point{}, draw.Src)
+		}
+		return out
+	}
+
+	s := New()
+	steps := []struct {
+		at     int
+		sticky bool
+	}{
+		{0, false},
+		{180, false},
+		{360, true},
+		{560, true},
+		{760, true},
+		{960, true},
+	}
+	for i, st := range steps {
+		if _, err := s.Add(makeFrame(st.at, st.sticky, i)); err != nil {
+			t.Fatalf("step %d (at=%d, sticky=%v): %v", i, st.at, st.sticky, err)
+		}
+	}
+	got := s.Flatten()
+	// Count how many times the sticky header band appears in the stitched result.
+	bands := 0
+	inBand := false
+	for y := range got.Rect.Dy() {
+		hit := got.RGBAAt(w/2, y) == headerAccent
+		if hit && !inBand {
+			bands++
+			inBand = true
+		} else if !hit {
+			inBand = false
+		}
+	}
+	if bands > 1 {
+		t.Fatalf("late-appearing sticky header repeated %d times (want <= 1)", bands)
+	}
+}
