@@ -51,8 +51,13 @@ func findIn(name string, roots []string, checkPerms bool) (string, error) {
 	for _, root := range roots {
 		for _, path := range []string{filepath.Join(root, name), filepath.Join(root, "framely-ocr", name)} {
 			if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
-				if checkPerms && runtime.GOOS != "windows" && info.Mode().Perm()&0o002 != 0 {
-					return "", fmt.Errorf("拒绝加载权限不安全的组件 %s（请移除其他用户写权限）", path)
+				if checkPerms && runtime.GOOS != "windows" {
+					if info.Mode().Perm()&0o002 != 0 {
+						return "", fmt.Errorf("拒绝加载权限不安全的组件 %s（请移除其他用户写权限）", path)
+					}
+					if dirInfo, derr := os.Stat(filepath.Dir(path)); derr == nil && dirInfo.Mode().Perm()&0o002 != 0 && dirInfo.Mode()&os.ModeSticky == 0 {
+						return "", fmt.Errorf("拒绝加载位于全局可写目录中的组件 %s", path)
+					}
 				}
 				return filepath.Abs(path)
 			}

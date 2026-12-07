@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -119,10 +120,7 @@ func Download(ctx context.Context, client *http.Client, root string, m Model, pr
 		return err
 	}
 	defer unlock()
-	if client == nil {
-		// A whole model takes minutes on a slow link; the context cancels it.
-		client = &http.Client{Timeout: 30 * time.Minute}
-	}
+	client = modelHTTPClient(client)
 	dir := filepath.Join(root, m.Direction)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -216,6 +214,53 @@ func (w *countingWriter) Write(p []byte) (int, error) {
 	w.n += int64(len(p))
 	w.progress(w.n)
 	return len(p), nil
+}
+
+func modelHTTPClient(client *http.Client) *http.Client {
+	if client == nil {
+		// A whole model takes minutes on a slow link; the context cancels it.
+		client = &http.Client{Timeout: 30 * time.Minute}
+	}
+	cloned := *client
+	origRedirect := client.CheckRedirect
+	cloned.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 10 {
+			return errors.New("模型下载重定向次数过多")
+		}
+		if len(via) > 0 && via[0].URL.Scheme == "https" && req.URL.Scheme != "https" {
+			return errors.New("已阻止模型下载降级跳转到 HTTP")
+		}
+		if err := validateModelRedirectURL(req.URL); err != nil {
+			return err
+		}
+		if origRedirect != nil {
+			return origRedirect(req, via)
+		}
+		return nil
+	}
+	return &cloned
+}
+
+func validateModelRedirectURL(u *url.URL) error {
+	if u == nil {
+		return errors.New("模型下载地址无效")
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "127.0.0.1" || host == "localhost" {
+		if base, err := url.Parse(ModelBaseURL); err == nil {
+			bh := strings.ToLower(base.Hostname())
+			if bh == "127.0.0.1" || bh == "localhost" {
+				return nil
+			}
+		}
+	}
+	if u.Scheme != "https" {
+		return fmt.Errorf("拒绝非 HTTPS 模型下载地址: %s", u.Scheme)
+	}
+	if host == "github.com" || strings.HasSuffix(host, ".githubusercontent.com") {
+		return nil
+	}
+	return fmt.Errorf("拒绝非 GitHub 官方模型下载域: %s", host)
 }
 
 func fileSHA256(path string) (string, error) {

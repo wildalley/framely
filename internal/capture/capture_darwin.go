@@ -8,8 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
-	"time"
 
 	"github.com/wildalley/framely/internal/imagelimit"
 )
@@ -23,9 +21,13 @@ func SystemContext(ctx context.Context, _ func() []byte) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	path := filepath.Join(os.TempDir(), "framely-"+strconv.FormatInt(time.Now().UnixNano(), 10)+".png")
-	defer os.Remove(path)
-	err := exec.CommandContext(ctx, "screencapture", "-i", "-x", path).Run()
+	tmpDir, err := os.MkdirTemp("", "framely-capture-*")
+	if err != nil {
+		return nil, errors.New("无法创建临时截图目录: " + err.Error())
+	}
+	defer os.RemoveAll(tmpDir)
+	path := filepath.Join(tmpDir, "capture.png")
+	err = exec.CommandContext(ctx, "screencapture", "-i", "-x", path).Run()
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}

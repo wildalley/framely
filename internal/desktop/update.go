@@ -187,7 +187,7 @@ func (s *application) skipAvailableUpdate() {
 func (s *application) openUpdateReleasePage() {
 	target := updater.DefaultReleasesPageURL
 	if s.update.release != nil && s.update.release.HTMLURL != "" {
-		target = s.update.release.HTMLURL
+		target = updater.ValidateReleasePageURL(s.update.release.HTMLURL)
 	}
 	if err := mygo.Shell.OpenExternal(target); err != nil {
 		s.update.errText = "无法打开浏览器：" + err.Error()

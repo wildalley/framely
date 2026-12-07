@@ -132,8 +132,60 @@ func TestCheckAndVerifiedDownload(t *testing.T) {
 		t.Fatal("expected download with bad checksum endpoint to fail")
 	}
 
-	// Verify InstallCommand helper.
-	if cmd := InstallCommand(filepath.Join(dir, "framely-0.6.4-1-x86_64.pkg.tar.zst")); !strings.Contains(cmd, "pacman -U") {
+	// Verify InstallCommand helper uses safe POSIX single-quoting.
+	if cmd := InstallCommand(filepath.Join(dir, "framely-0.6.4-1-x86_64.pkg.tar.zst")); !strings.Contains(cmd, "pacman -U '") {
 		t.Fatalf("unexpected Arch install command: %q", cmd)
+	}
+}
+
+func TestSecurityHardeningRedirectsMissingSumsURLAndShellQuoting(t *testing.T) {
+	// 1. Missing SHA256SUMS must be rejected.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/redirect-evil" {
+			http.Redirect(w, r, "https://evil.example.com/payload.deb", http.StatusFound)
+			return
+		}
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+
+	prev := LatestReleaseURL
+	LatestReleaseURL = srv.URL + "/latest"
+	defer func() { LatestReleaseURL = prev }()
+
+	noSumRel := &Release{
+		TagName: "v0.6.5",
+		Asset:   &Asset{Name: "framely-0.6.5-linux-amd64.deb", DownloadURL: srv.URL + "/dl/deb"},
+	}
+	if _, err := Download(context.Background(), srv.Client(), noSumRel, t.TempDir(), nil); err == nil {
+		t.Fatal("expected download without SHA256SUMS to be rejected")
+	}
+
+	// 2. Redirect to non-GitHub host must be blocked.
+	redirRel := &Release{
+		TagName:       "v0.6.5",
+		Asset:         &Asset{Name: "framely-0.6.5-linux-amd64.deb", DownloadURL: srv.URL + "/redirect-evil"},
+		ChecksumAsset: &Asset{Name: "SHA256SUMS", DownloadURL: srv.URL + "/redirect-evil"},
+	}
+	if _, err := Download(context.Background(), srv.Client(), redirRel, t.TempDir(), nil); err == nil {
+		t.Fatal("expected redirect to non-GitHub domain to be blocked")
+	}
+
+	// 3. ValidateReleasePageURL blocks non-HTTPS / non-github.com URLs.
+	for _, bad := range []string{"file:///etc/passwd", "javascript:alert(1)", "http://github.com/wildalley/framely", "https://evil.example.com/releases"} {
+		if got := ValidateReleasePageURL(bad); got != DefaultReleasesPageURL {
+			t.Fatalf("ValidateReleasePageURL(%q) = %q, want fallback", bad, got)
+		}
+	}
+	good := "https://github.com/wildalley/framely/releases/tag/v0.6.5"
+	if got := ValidateReleasePageURL(good); got != good {
+		t.Fatalf("ValidateReleasePageURL(%q) = %q", good, got)
+	}
+
+	// 4. InstallCommand neutralizes shell metacharacters with single quotes.
+	cmd := InstallCommand("/tmp/$(id)`whoami`o'clock/framely.deb")
+	want := "sudo apt install '/tmp/$(id)`whoami`o'\\''clock/framely.deb'"
+	if cmd != want {
+		t.Fatalf("InstallCommand = %q, want %q", cmd, want)
 	}
 }

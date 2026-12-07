@@ -226,9 +226,7 @@ func SelectAsset(assets []Asset, goos, goarch, linuxFamily string) (*Asset, *Ass
 // Check queries GitHub Releases for the latest stable version and compares it
 // against currentVersion.
 func Check(ctx context.Context, client *http.Client, currentVersion string) (Result, error) {
-	if client == nil {
-		client = &http.Client{Timeout: 15 * time.Second}
-	}
+	client = updaterHTTPClient(client, 15*time.Second)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, LatestReleaseURL, nil)
 	if err != nil {
 		return Result{Current: currentVersion}, err
@@ -256,9 +254,7 @@ func Check(ctx context.Context, client *http.Client, currentVersion string) (Res
 		return Result{Current: currentVersion}, nil
 	}
 	rel.Version = NormalizeVersion(rel.TagName)
-	if rel.HTMLURL == "" {
-		rel.HTMLURL = DefaultReleasesPageURL
-	}
+	rel.HTMLURL = ValidateReleasePageURL(rel.HTMLURL)
 	rel.Asset, rel.ChecksumAsset = SelectAsset(rel.Assets, runtime.GOOS, runtime.GOARCH, DetectLinuxFamily())
 	available := CompareVersion(rel.Version, currentVersion) > 0
 	return Result{
@@ -269,7 +265,7 @@ func Check(ctx context.Context, client *http.Client, currentVersion string) (Res
 }
 
 // Download fetches the selected release asset into dir, verifying its SHA-256
-// checksum against SHA256SUMS when published. Returns the final file path.
+// checksum against SHA256SUMS. Returns the final file path.
 func Download(ctx context.Context, client *http.Client, rel *Release, dir string, onProgress func(Progress)) (string, error) {
 	if rel == nil || rel.Asset == nil || rel.Asset.DownloadURL == "" {
 		return "", errors.New("当前平台没有可直接下载的安装包，请前往 GitHub 发布页查看")
@@ -277,24 +273,22 @@ func Download(ctx context.Context, client *http.Client, rel *Release, dir string
 	if err := validateDownloadURL(rel.Asset.DownloadURL); err != nil {
 		return "", err
 	}
-	if client == nil {
-		client = &http.Client{Timeout: 10 * time.Minute}
+	if rel.ChecksumAsset == nil || rel.ChecksumAsset.DownloadURL == "" {
+		return "", errors.New("该版本未提供 SHA256SUMS 校验文件，已拒绝下载以确保安全")
+	}
+	if err := validateDownloadURL(rel.ChecksumAsset.DownloadURL); err != nil {
+		return "", err
+	}
+	client = updaterHTTPClient(client, 10*time.Minute)
+
+	expectedHash, err := fetchExpectedSHA256(ctx, client, rel.ChecksumAsset.DownloadURL, rel.Asset.Name)
+	if err != nil {
+		return "", err
 	}
 
-	var expectedHash string
-	if rel.ChecksumAsset != nil && rel.ChecksumAsset.DownloadURL != "" {
-		if err := validateDownloadURL(rel.ChecksumAsset.DownloadURL); err != nil {
-			return "", err
-		}
-		h, err := fetchExpectedSHA256(ctx, client, rel.ChecksumAsset.DownloadURL, rel.Asset.Name)
-		if err != nil {
-			return "", err
-		}
-		expectedHash = h
-	}
-
-	targetDir := filepath.Join(dir, sanitizeSegment(rel.TagName))
-	if err := os.MkdirAll(targetDir, 0o755); err != nil {
+	tagDirName := sanitizeSegment(rel.TagName)
+	targetDir := filepath.Join(dir, tagDirName)
+	if err := os.MkdirAll(targetDir, 0o700); err != nil {
 		return "", fmt.Errorf("创建更新目录失败: %w", err)
 	}
 	finalName := filepath.Base(rel.Asset.Name)
@@ -304,16 +298,14 @@ func Download(ctx context.Context, client *http.Client, rel *Release, dir string
 	finalPath := filepath.Join(targetDir, finalName)
 
 	// Reuse an already-downloaded verified file if present.
-	if expectedHash != "" {
-		if ok, _ := verifyFileSHA256(finalPath, expectedHash); ok {
-			if info, err := os.Stat(finalPath); err == nil && onProgress != nil {
-				onProgress(Progress{Done: info.Size(), Total: info.Size()})
-			}
-			return finalPath, nil
+	if ok, _ := verifyFileSHA256(finalPath, expectedHash); ok {
+		if info, err := os.Stat(finalPath); err == nil && onProgress != nil {
+			onProgress(Progress{Done: info.Size(), Total: info.Size()})
 		}
+		pruneOldUpdateDirs(dir, tagDirName)
+		return finalPath, nil
 	}
 
-	partPath := finalPath + ".part"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rel.Asset.DownloadURL, nil)
 	if err != nil {
 		return "", err
@@ -336,10 +328,11 @@ func Download(ctx context.Context, client *http.Client, rel *Release, dir string
 		return "", errors.New("更新包体积超出安全限制")
 	}
 
-	f, err := os.Create(partPath)
+	f, err := os.CreateTemp(targetDir, ".framely-update-*.part")
 	if err != nil {
 		return "", fmt.Errorf("创建临时文件失败: %w", err)
 	}
+	partPath := f.Name()
 	cleanup := func() {
 		_ = f.Close()
 		_ = os.Remove(partPath)
@@ -382,7 +375,7 @@ func Download(ctx context.Context, client *http.Client, rel *Release, dir string
 	}
 
 	actualHash := hex.EncodeToString(hasher.Sum(nil))
-	if expectedHash != "" && !strings.EqualFold(actualHash, expectedHash) {
+	if !strings.EqualFold(actualHash, expectedHash) {
 		_ = os.Remove(partPath)
 		return "", fmt.Errorf("安装包 SHA-256 校验失败（预期 %s…，实际 %s…）", expectedHash[:12], actualHash[:12])
 	}
@@ -390,10 +383,47 @@ func Download(ctx context.Context, client *http.Client, rel *Release, dir string
 		_ = os.Remove(partPath)
 		return "", fmt.Errorf("保存更新包失败: %w", err)
 	}
+	pruneOldUpdateDirs(dir, tagDirName)
 	if onProgress != nil {
 		onProgress(Progress{Done: done, Total: max(done, total)})
 	}
 	return finalPath, nil
+}
+
+func pruneOldUpdateDirs(root, keep string) {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if entry.IsDir() && entry.Name() != keep {
+			_ = os.RemoveAll(filepath.Join(root, entry.Name()))
+		}
+	}
+}
+
+func updaterHTTPClient(client *http.Client, timeout time.Duration) *http.Client {
+	if client == nil {
+		client = &http.Client{Timeout: timeout}
+	}
+	cloned := *client
+	origRedirect := client.CheckRedirect
+	cloned.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 10 {
+			return errors.New("更新请求重定向次数过多")
+		}
+		if len(via) > 0 && via[0].URL.Scheme == "https" && req.URL.Scheme != "https" {
+			return errors.New("已阻止更新请求降级跳转到 HTTP")
+		}
+		if err := validateDownloadURL(req.URL.String()); err != nil {
+			return err
+		}
+		if origRedirect != nil {
+			return origRedirect(req, via)
+		}
+		return nil
+	}
+	return &cloned
 }
 
 func fetchExpectedSHA256(ctx context.Context, client *http.Client, sumURL, assetName string) (string, error) {
@@ -466,7 +496,7 @@ func validateDownloadURL(raw string) error {
 		return fmt.Errorf("拒绝非 HTTPS 下载地址: %s", u.Scheme)
 	}
 	switch host {
-	case "github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com":
+	case "api.github.com", "github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com":
 		return nil
 	default:
 		if strings.HasSuffix(host, ".githubusercontent.com") {
@@ -474,6 +504,21 @@ func validateDownloadURL(raw string) error {
 		}
 		return fmt.Errorf("拒绝非 GitHub 官方下载域: %s", host)
 	}
+}
+
+// ValidateReleasePageURL ensures a GitHub release page URL uses HTTPS on
+// github.com before handing it to the OS browser, falling back to the official
+// releases page otherwise.
+func ValidateReleasePageURL(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme != "https" || !strings.EqualFold(u.Hostname(), "github.com") {
+		return DefaultReleasesPageURL
+	}
+	return u.String()
+}
+
+func shellQuotePOSIX(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 func sanitizeSegment(s string) string {
@@ -493,17 +538,18 @@ func sanitizeSegment(s string) string {
 	return b.String()
 }
 
-// InstallCommand returns a ready-to-run shell command for Linux package files,
-// or empty when the platform opens the installer directly.
+// InstallCommand returns a ready-to-run shell command for Linux package files
+// using POSIX single-quote escaping so paths with $ or backticks never expand.
 func InstallCommand(path string) string {
 	lower := strings.ToLower(path)
+	quoted := shellQuotePOSIX(path)
 	switch {
 	case strings.HasSuffix(lower, ".pkg.tar.zst"):
-		return fmt.Sprintf("sudo pacman -U %q", path)
+		return "sudo pacman -U " + quoted
 	case strings.HasSuffix(lower, ".deb"):
-		return fmt.Sprintf("sudo apt install %q", path)
+		return "sudo apt install " + quoted
 	case strings.HasSuffix(lower, ".tar.gz"):
-		return fmt.Sprintf("tar -xzf %q", path)
+		return "tar -xzf " + quoted
 	default:
 		return ""
 	}

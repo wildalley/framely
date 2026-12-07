@@ -64,6 +64,9 @@ func TestRejectsWorldWritableWorkerOnUnix(t *testing.T) {
 		t.Skip("POSIX permission bits check")
 	}
 	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	worker := filepath.Join(dir, "framely-test-worker")
 	if err := os.WriteFile(worker, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
@@ -79,5 +82,14 @@ func TestRejectsWorldWritableWorkerOnUnix(t *testing.T) {
 	}
 	if got, err := findIn("framely-test-worker", []string{dir}, true); err != nil || got != worker {
 		t.Fatalf("safe worker rejected: %q, %v", got, err)
+	}
+
+	// A world-writable parent directory without sticky bit must also be rejected.
+	if err := os.Chmod(dir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(dir, 0o755)
+	if _, err := findIn("framely-test-worker", []string{dir}, true); err == nil {
+		t.Fatal("accepted worker inside world-writable parent directory")
 	}
 }
