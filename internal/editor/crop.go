@@ -38,6 +38,7 @@ func (a *App) startCrop() {
 	a.tool = doc.ToolSelect
 	a.cropping = true
 	a.cropDrag = nil
+	a.syncDockPassThrough()
 	a.resetCropRect()
 }
 
@@ -56,6 +57,7 @@ func (a *App) resetCropRect() {
 func (a *App) cancelCrop() {
 	a.cropping = false
 	a.cropDrag = nil
+	a.syncDockPassThrough()
 	a.hoverCursor = ui.CursorDefault
 }
 
@@ -118,6 +120,7 @@ func (a *App) applyCrop() {
 	a.history.SetImageCornerRatio(ratio)
 	a.cropping = false
 	a.cropDrag = nil
+	a.syncDockPassThrough()
 	a.selected = ""
 	a.userZoomed = false
 	a.panX, a.panY = 0, 0
@@ -178,6 +181,7 @@ func (a *App) cropInput(ev ui.InputEvent, zoom float64) bool {
 		}
 		if h, ok := a.cropHandleAt(ev.X, ev.Y, zoom); ok {
 			a.cropDrag = &cropDrag{handle: h, start: p, orig: a.cropRect}
+			a.syncDockPassThrough()
 			return true
 		}
 		ix, iy := int(math.Round(p.X)), int(math.Round(p.Y))
@@ -187,9 +191,11 @@ func (a *App) cropInput(ev ui.InputEvent, zoom float64) bool {
 				return true
 			}
 			a.cropDrag = &cropDrag{handle: "", start: p, orig: a.cropRect}
+			a.syncDockPassThrough()
 			return true
 		}
 		a.cropDrag = &cropDrag{handle: "new", start: p, orig: a.cropRect}
+		a.syncDockPassThrough()
 		return true
 	case ui.InputPointerMove:
 		if a.cropDrag != nil {
@@ -212,6 +218,7 @@ func (a *App) cropInput(ev ui.InputEvent, zoom float64) bool {
 				a.updateCropDrag(p)
 			}
 			a.cropDrag = nil
+			a.syncDockPassThrough()
 			return true
 		}
 	}

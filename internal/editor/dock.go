@@ -85,6 +85,22 @@ func (a *App) closeExternalDock() {
 	dock.Close()
 }
 
+// syncDockPassThrough makes the external glass toolbar transparent to pointer
+// events while a canvas drag, crop drag, or stage pan is active. On Linux
+// GTK3/Wayland, dragging past the bottom edge of the image window into the
+// attached flyout popup would otherwise deliver coordinates relative to the
+// flyout's top edge (y ≈ 0), snapping the dragged annotation back to the top.
+func (a *App) syncDockPassThrough() {
+	want := !a.closed && (a.drag != nil || a.cropDrag != nil || a.panning)
+	if a.dockPassThrough == want {
+		return
+	}
+	a.dockPassThrough = want
+	if a.dockWin != nil {
+		a.dockWin.SetIgnoreMouseEvents(want)
+	}
+}
+
 func (a *App) syncExternalDock() {
 	if a.closed || a.win == nil {
 		return
@@ -120,6 +136,9 @@ func (a *App) syncExternalDock() {
 		})
 		a.dockWin = dock
 		makeWindowTransparent(dock)
+		if a.dockPassThrough {
+			dock.SetIgnoreMouseEvents(true)
+		}
 		dock.OnClose(func(e *mygo.CloseEvent) {
 			if !a.closed && a.dockWin == dock {
 				e.PreventDefault()

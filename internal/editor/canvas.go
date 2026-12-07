@@ -135,6 +135,7 @@ func (a *App) stageInput(ev ui.InputEvent, maxPanX, maxPanY float64) bool {
 			a.panButton = ev.Button
 			a.panStartX, a.panStartY = ev.X, ev.Y
 			a.panOrigX, a.panOrigY = a.panX, a.panY
+			a.syncDockPassThrough()
 			return true
 		}
 	case ui.InputPointerMove:
@@ -149,6 +150,7 @@ func (a *App) stageInput(ev ui.InputEvent, maxPanX, maxPanY float64) bool {
 				a.panX, a.panY = a.panOrigX, a.panOrigY
 			}
 			a.panning = false
+			a.syncDockPassThrough()
 			return true
 		}
 	case ui.InputScroll:
@@ -209,6 +211,7 @@ func (a *App) canvasInput(ev ui.InputEvent, zoom float64) bool {
 			if ev.Canceled {
 				a.history.Cancel()
 				a.drag = nil
+				a.syncDockPassThrough()
 				if doc.IndexOf(a.history.Present(), a.selected) < 0 {
 					a.selected = ""
 				}
@@ -232,6 +235,7 @@ func (a *App) pointerDown(ev ui.InputEvent, zoom float64) bool {
 			sel := a.selectedAnnotation()
 			a.drag = &drag{kind: dragResize, id: sel.ID, start: p, original: sel.Clone(), handle: h}
 			a.beginGesture(list)
+			a.syncDockPassThrough()
 			return true
 		}
 		if i := doc.HitTest(list, p, 4/zoom); i >= 0 {
@@ -246,6 +250,7 @@ func (a *App) pointerDown(ev ui.InputEvent, zoom float64) bool {
 			}
 			a.drag = &drag{kind: dragMove, id: an.ID, start: p, original: an.Clone()}
 			a.beginGesture(list)
+			a.syncDockPassThrough()
 			return true
 		}
 		a.selected = ""
@@ -271,6 +276,7 @@ func (a *App) pointerDown(ev ui.InputEvent, zoom float64) bool {
 	}
 	a.beginGesture(append(slices.Clone(list), an))
 	a.drag = &drag{kind: dragDraw, id: an.ID, start: p}
+	a.syncDockPassThrough()
 	// Shapes stay selected to be adjusted right away. Strokes and step badges
 	// are placed in runs: a selection would flash around each, and the style
 	// bar would restyle the last item instead of the next.
@@ -282,39 +288,64 @@ func (a *App) pointerDown(ev ui.InputEvent, zoom float64) bool {
 	return true
 }
 
+func (a *App) clampImagePoint(p doc.Point) doc.Point {
+	if a.image == nil || a.image.Width <= 0 || a.image.Height <= 0 {
+		return p
+	}
+	return doc.Point{
+		X: clamp(p.X, 0, float64(a.image.Width)),
+		Y: clamp(p.Y, 0, float64(a.image.Height)),
+	}
+}
+
+func (a *App) clampMoveDelta(orig doc.Annotation, dx, dy float64) (float64, float64) {
+	if a.image == nil || a.image.Width <= 0 || a.image.Height <= 0 {
+		return dx, dy
+	}
+	b := orig.Bounds()
+	loX := math.Min(0, -b.X)
+	hiX := math.Max(0, float64(a.image.Width)-(b.X+b.W))
+	loY := math.Min(0, -b.Y)
+	hiY := math.Max(0, float64(a.image.Height)-(b.Y+b.H))
+	return clamp(dx, loX, hiX), clamp(dy, loY, hiY)
+}
+
 func (a *App) dragTo(p doc.Point, final bool) {
 	w := a.working()
 	if w == nil {
 		return
 	}
 	d := a.drag
-	dx, dy := p.X-d.start.X, p.Y-d.start.Y
 	switch d.kind {
 	case dragMove:
+		dx, dy := a.clampMoveDelta(d.original, p.X-d.start.X, p.Y-d.start.Y)
 		*w = d.original.Moved(dx, dy)
 	case dragResize:
-		*w = d.original.Resized(d.handle, dx, dy)
+		cp := a.clampImagePoint(p)
+		*w = d.original.Resized(d.handle, cp.X-d.start.X, cp.Y-d.start.Y)
 	case dragDraw:
+		cp := a.clampImagePoint(p)
+		dx, dy := cp.X-d.start.X, cp.Y-d.start.Y
 		switch {
 		case w.Type.Freehand():
 			last := w.Points[len(w.Points)-1]
 			if final {
-				if last != p {
-					w.Points = append(w.Points, p)
+				if last != cp {
+					w.Points = append(w.Points, cp)
 				}
 			} else {
 				minStep := math.Max(1.0, 1.5/math.Max(0.1, a.displayZoom))
-				if math.Hypot(p.X-last.X, p.Y-last.Y) >= minStep {
-					w.Points = append(w.Points, p)
+				if math.Hypot(cp.X-last.X, cp.Y-last.Y) >= minStep {
+					w.Points = append(w.Points, cp)
 				}
 			}
 		case w.Type == doc.ToolArrow:
-			w.SetEnd(p)
+			w.SetEnd(cp)
 			w.Width, w.Height = dx, dy
 		case w.Type == doc.ToolText:
 		case w.Type == doc.ToolStep:
 			d := doc.StepDiameter(w.FontSize)
-			w.X, w.Y = p.X-d/2, p.Y-d/2
+			w.X, w.Y = cp.X-d/2, cp.Y-d/2
 		default:
 			w.Width, w.Height = dx, dy
 		}
@@ -324,6 +355,7 @@ func (a *App) dragTo(p doc.Point, final bool) {
 func (a *App) finishDrag() {
 	d := a.drag
 	a.drag = nil
+	a.syncDockPassThrough()
 	list := a.history.Present()
 	i := doc.IndexOf(list, d.id)
 	var created *doc.Annotation
@@ -500,10 +532,28 @@ func (a *App) textEditor(c *ui.Context, zoom float64) {
 	b := an.Bounds()
 	z := float32(zoom)
 	size := float32(an.FontSize) * z
+	canvasW := float32(float64(a.image.Width) * zoom)
+	canvasH := float32(float64(a.image.Height) * zoom)
+	editorW := max(180*z, float32(b.W)*z+size*2)
+	editorH := max(48*z, float32(b.H)*z)
+	if canvasW > 0 {
+		editorW = min(canvasW, editorW)
+	}
+	if canvasH > 0 {
+		editorH = min(canvasH, editorH)
+	}
+	left := float32(an.X) * z
+	top := float32(an.Y) * z
+	if canvasW > 0 {
+		left = max(float32(0), min(left, max(float32(0), canvasW-editorW)))
+	}
+	if canvasH > 0 {
+		top = max(float32(0), min(top, max(float32(0), canvasH-editorH)))
+	}
 	area := ui.TextAreaBase(c.Key("text-edit"), &a.editingText).Bind(&a.annotationText).Label("编辑标注文字").
-		Absolute().Left(float32(an.X)*z).Top(float32(an.Y)*z).
-		Width(max(180*z, float32(b.W)*z+size*2)).
-		MinHeight(max(48*z, float32(b.H)*z)).
+		Absolute().Left(left).Top(top).
+		Width(editorW).
+		MinHeight(editorH).
 		FontSize(size).FontWeight(600).LineHeight(doc.LineHeight).
 		TextColor(render.Color(an.Color, an.Opacity)).
 		Background(ui.RGBA(255, 255, 255, 0.12)).

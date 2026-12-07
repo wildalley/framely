@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"image"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -121,4 +122,84 @@ func TestScreenshotCornerControlsAreAvailableWithoutAnAnnotation(t *testing.T) {
 		}
 		a.release()
 	}
+}
+
+func TestDragEnablesDockPassThroughAndClampsToImageBounds(t *testing.T) {
+	a := New(config.Default())
+	defer a.release()
+	a.image = &doc.Image{Width: 400, Height: 300}
+	a.tool = doc.ToolRectangle
+
+	// Draw past the bottom edge: pass-through is enabled during the drag and
+	// the shape stops flush at the image bottom instead of overflowing.
+	a.canvasInput(ui.InputEvent{Kind: ui.InputPointerDown, X: 50, Y: 200}, 1)
+	if !a.dockPassThrough {
+		t.Fatal("expected dock pass-through while drawing an annotation")
+	}
+	a.canvasInput(ui.InputEvent{Kind: ui.InputPointerMove, X: 180, Y: 360}, 1)
+	a.canvasInput(ui.InputEvent{Kind: ui.InputPointerUp, X: 180, Y: 360}, 1)
+	if a.dockPassThrough {
+		t.Fatal("expected dock pass-through to clear after drawing completes")
+	}
+	an := a.history.Present()[0]
+	if an.Y != 200 || an.Height != 100 {
+		t.Fatalf("expected drawn rectangle clamped to bottom edge 300, got Y=%g H=%g", an.Y, an.Height)
+	}
+
+	// Move the rectangle down past the bottom edge: it stays pinned flush at the
+	// bottom (Y=200..300) and never bounces back to the top.
+	a.canvasInput(ui.InputEvent{Kind: ui.InputPointerDown, X: 100, Y: 250}, 1)
+	if !a.dockPassThrough {
+		t.Fatal("expected dock pass-through while moving an annotation")
+	}
+	a.canvasInput(ui.InputEvent{Kind: ui.InputPointerMove, X: 100, Y: 420}, 1)
+	a.canvasInput(ui.InputEvent{Kind: ui.InputPointerUp, X: 100, Y: 420}, 1)
+	if a.dockPassThrough {
+		t.Fatal("expected dock pass-through to clear after move")
+	}
+	an = a.history.Present()[0]
+	if b := an.Bounds(); b.Y != 200 || b.Y+b.H != 300 {
+		t.Fatalf("expected moved rectangle flush at bottom edge, got %+v", b)
+	}
+
+	// Canceled drag also clears dock pass-through.
+	a.canvasInput(ui.InputEvent{Kind: ui.InputPointerDown, X: 100, Y: 250}, 1)
+	if !a.dockPassThrough {
+		t.Fatal("expected dock pass-through on drag start")
+	}
+	a.canvasInput(ui.InputEvent{Kind: ui.InputPointerUp, X: 100, Y: 260, Canceled: true}, 1)
+	if a.dockPassThrough {
+		t.Fatal("expected dock pass-through to clear on canceled drag")
+	}
+
+	// Crop drag toggles dock pass-through too.
+	a.pixels = image.NewRGBA(image.Rect(0, 0, 400, 300))
+	a.startCrop()
+	a.cropInput(ui.InputEvent{Kind: ui.InputPointerDown, X: 200, Y: 150}, 1)
+	if !a.dockPassThrough {
+		t.Fatal("expected dock pass-through while dragging crop box")
+	}
+	a.cropInput(ui.InputEvent{Kind: ui.InputPointerUp, X: 210, Y: 160}, 1)
+	if a.dockPassThrough {
+		t.Fatal("expected dock pass-through to clear after crop drag")
+	}
+	a.cancelCrop()
+}
+
+func TestTrimMemoryDropsPixelsWithoutBreakingRedraw(t *testing.T) {
+	pixels := image.NewRGBA(image.Rect(0, 0, 1200, 800))
+	picture, err := PictureFromPixels(pixels, "trim test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer picture.Close()
+
+	a := New(config.Default())
+	defer a.release()
+	a.loadPicture(picture, nil)
+
+	tt := ui.NewTester(a.view, 480, 360)
+	_ = tt.Image()
+	a.TrimMemory()
+	_ = tt.Image()
 }

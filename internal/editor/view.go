@@ -351,6 +351,7 @@ func (a *App) setTool(t doc.Tool) {
 	a.finishEditing()
 	a.cropping = false
 	a.cropDrag = nil
+	a.syncDockPassThrough()
 	a.tool = t
 	if t == doc.ToolMosaic {
 		a.ensureMosaic()

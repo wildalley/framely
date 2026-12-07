@@ -141,7 +141,7 @@ func (a *App) imageOffset(w, h int) (int, int) {
 	dockH := a.dockHeight(a.styleBarOpen())
 	availH := max(0, h-dockH)
 	oy := max(0, (availH-ih)/2)
-	if brand.Glass() && ih < availH {
+	if brand.Glass() && !a.usesExternalDock() && ih < availH {
 		oy = availH - ih
 	}
 	return max(0, (w-iw)/2), oy

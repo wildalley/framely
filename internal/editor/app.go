@@ -42,12 +42,13 @@ const (
 // Mutable fields are accessed on the UI thread. ctx and win do not change once
 // Open returns, so workers may safely use them to dispatch guarded results.
 type App struct {
-	win     *mygo.Window
-	dockWin *mygo.Window
-	ctx     context.Context
-	cancel  context.CancelFunc
-	closed  bool
-	cfg     config.Config
+	win             *mygo.Window
+	dockWin         *mygo.Window
+	dockPassThrough bool
+	ctx             context.Context
+	cancel          context.CancelFunc
+	closed          bool
+	cfg             config.Config
 
 	image    *doc.Image
 	pixels   *image.RGBA
@@ -258,6 +259,7 @@ func (a *App) release() {
 	}
 	a.closed = true
 	a.cancel()
+	a.dockPassThrough = false
 	a.closeExternalDock()
 	a.ocrRunning, a.ocrCancel = false, nil
 	a.OnOCRResult = nil
@@ -328,6 +330,24 @@ func (a *App) toast(message string) {
 	}
 }
 
+// TrimMemory drops CPU mipmap copies for bitmaps whose GPU textures are already
+// uploaded, leaving active interactions untouched. Must run on the main thread.
+func (a *App) TrimMemory() {
+	if a.closed || a.busy || a.drag != nil || a.cropDrag != nil || a.panning {
+		return
+	}
+	if a.bitmap != nil {
+		a.bitmap.ReleasePixels()
+	}
+	if a.mosaic != nil {
+		a.mosaic.ReleasePixels()
+	}
+	if a.blur != nil {
+		a.blur.ReleasePixels()
+	}
+}
+
+// Show displays and focuses the editor window.
 func (a *App) Show() {
 	if a.closed || a.win == nil {
 		return
