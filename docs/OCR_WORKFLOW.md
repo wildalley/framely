@@ -47,4 +47,4 @@ flowchart LR
 ## 后续计划
 
 - Windows / macOS 真机校验原生 `framely-ocr` 与离线翻译模型端到端推理。
-- 原图文字框联动高亮、结构化表格复制与有界结果缓存。
+- 原图文字框联动高亮与有界结果缓存（结构化表格识别与 `.xlsx` / `.csv` / TSV / Markdown 导出已于 v0.6.0 上线）。

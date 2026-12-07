@@ -1,5 +1,11 @@
 # 更新日志
 
+## v0.6.6 — 2026-12-07
+
+- 安全加固：更新器与离线翻译模型下载增加 HTTP 重定向域名与 HTTPS 防降级拦截；安装包下载强制 `SHA256SUMS` 校验、使用 `0700` 目录与 `0600` 随机临时文件并自动清理旧版本更新缓存；外部发布页链接严格限制 `https://github.com`；Linux 安装命令改用 POSIX 单引号转义防 shell 展开；macOS 系统截图改用 `0700` 独占临时目录；原生组件加载新增父目录全局可写拦截。
+- 长截图拼接升级：支持每步实时检测滚动后延迟吸顶的粘性顶栏/底栏（兼容 1–2px 顶部动态阅读进度条），避免吸顶导航栏被重复切入正文；扩展右侧滚动条识别至深色主题轨道与冷灰滑块，消除深色页面拼接后的滚动条残影。
+- 代码结构与文档同步：按职责将 `internal/desktop/ocr.go` 与 `internal/desktop/preferences.go` 拆分为 `ocr_translate.go`、`preferences_shortcuts.go` 与 `preferences_capture.go`；设置快捷键页补齐新版选区操作说明，并全面同步 `README.md`、`docs/NATIVE.md`、`docs/OCR_WORKFLOW.md` 与 `IMPROVEMENTS.md`。
+
 ## v0.6.5 — 2026-12-07
 
 - 修复编辑器标注触底弹回顶部：拖动标注、裁剪框或平移画布期间自动使液态玻璃外部悬浮工具栏（`Flyout`）鼠标穿透，避免 Linux GTK3/Wayland 下指针跨入底部浮窗后上报 `y≈0` 坐标导致标注跳回顶部；同时为画布拖动增加图像边界约束。
