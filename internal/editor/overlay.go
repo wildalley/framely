@@ -148,14 +148,16 @@ func recallPick() (mygo.Rectangle, doc.Rect, bool) {
 	return lastPick.display, lastPick.rect, lastPick.ok
 }
 
-// PickRegion shows the overlays for the PNG of the whole desktop and waits
-// for the region and what to do with it. PickCopy writes the clipboard before
-// returning and needs no returned PNG. Call it off the main thread.
-func PickRegion(ctx context.Context, png []byte, token string, opts PickOptions) ([]byte, Pick, *ScreenSelection, error) {
+// PickRegionPixels shows the overlays for the PNG of the whole desktop and
+// returns the cropped RGBA pixels directly without re-encoding to PNG.
+// PickCopy writes the clipboard before returning and needs no returned pixels.
+// Call it off the main thread.
+func PickRegionPixels(ctx context.Context, png []byte, token string, opts PickOptions) (*image.RGBA, Pick, *ScreenSelection, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, Pick{}, nil, err
 	}
 	full, err := capture.Decode(png)
+	png = nil // Release the full-desktop PNG buffer before opening picker windows.
 	if err != nil {
 		return nil, Pick{}, nil, err
 	}
@@ -172,7 +174,19 @@ func PickRegion(ctx context.Context, png []byte, token string, opts PickOptions)
 	if choice.Action == PickCopy {
 		return nil, choice, selection, nil
 	}
-	data, err := capture.Crop(full, choice.Region)
+	pixels, err := capture.CropPixels(full, choice.Region)
+	return pixels, choice, selection, err
+}
+
+// PickRegion shows the overlays for the PNG of the whole desktop and waits
+// for the region and what to do with it. PickCopy writes the clipboard before
+// returning and needs no returned PNG. Call it off the main thread.
+func PickRegion(ctx context.Context, png []byte, token string, opts PickOptions) ([]byte, Pick, *ScreenSelection, error) {
+	pixels, choice, selection, err := PickRegionPixels(ctx, png, token, opts)
+	if err != nil || choice.Action == PickCopy {
+		return nil, choice, selection, err
+	}
+	data, err := render.EncodeFastPNGContext(ctx, pixels)
 	return data, choice, selection, err
 }
 
@@ -258,9 +272,18 @@ func (s *pick) open() error {
 	if !s.opts.Color {
 		s.snapReady = true
 	}
+	cursor := mygo.Screen.CursorScreenPoint()
 	for i, d := range displays {
 		v := &pickView{display: d, crop: crops[i]}
 		s.views = append(s.views, v)
+		if s.hover == nil && cursor.X >= d.Bounds.X && cursor.X < d.Bounds.X+d.Bounds.Width &&
+			cursor.Y >= d.Bounds.Y && cursor.Y < d.Bounds.Y+d.Bounds.Height {
+			s.hover = v
+			s.pointer = doc.Point{
+				X: clamp(float64(cursor.X-d.Bounds.X), 0, float64(d.Bounds.Width)),
+				Y: clamp(float64(cursor.Y-d.Bounds.Y), 0, float64(d.Bounds.Height)),
+			}
+		}
 		v.win = mygo.NewWindow(mygo.WindowOptions{
 			Title:           brand.Title("选区"),
 			X:               d.Bounds.X,
@@ -295,27 +318,37 @@ func (s *pick) open() error {
 	if s.snapReady {
 		full := s.full
 		native := s.nativeWindows
-		views := append([]*pickView(nil), s.views...)
-		go func() {
-			for _, v := range views {
+		// Prioritize the display under the cursor so the first snap frame
+		// appears as quickly as possible on multi-monitor setups, while
+		// building other displays concurrently.
+		views := make([]*pickView, 0, len(s.views))
+		if s.hover != nil {
+			views = append(views, s.hover)
+		}
+		for _, v := range s.views {
+			if v != s.hover {
+				views = append(views, v)
+			}
+		}
+		for _, v := range views {
+			v := v
+			go func() {
 				idx := newSnapIndex(full, v.crop, v.display, native)
 				v.snapIdx.Store(idx)
-			}
-			mygo.RunOnMain(func() {
-				if s.done {
-					for _, v := range views {
+				mygo.RunOnMain(func() {
+					if s.done {
 						v.snapIdx.Store(nil)
+						return
 					}
-					return
-				}
-				if s.hover != nil && !s.dragging && !s.adjusting {
-					s.updateSnap(s.hover, s.pointer, true)
-					if s.hover.win != nil {
-						s.hover.win.Invalidate()
+					if s.hover == v && !s.dragging && !s.adjusting {
+						s.updateSnap(v, s.pointer, true)
+						if v.win != nil {
+							v.win.Invalidate()
+						}
 					}
-				}
-			})
-		}()
+				})
+			}()
+		}
 	}
 	return nil
 }

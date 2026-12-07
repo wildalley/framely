@@ -211,8 +211,13 @@ func (s *pick) input(v *pickView, ev ui.InputEvent, w, h float64) bool {
 		p := doc.Point{X: clamp(float64(ev.X), 0, w), Y: clamp(float64(ev.Y), 0, h)}
 		movedView := s.hover != v
 		s.pointer, s.hover = p, v
+		altHeld := ev.Mods&ui.Alt != 0
 		if !s.dragging || s.active != v {
-			s.updateSnap(v, p, movedView)
+			if altHeld {
+				s.snapShown = false
+			} else {
+				s.updateSnap(v, p, movedView || !s.snapShown)
+			}
 			return true // Redraw the magnifier and auto-snap highlight.
 		}
 		switch s.drag {
@@ -230,7 +235,22 @@ func (s *pick) input(v *pickView, ev ui.InputEvent, w, h float64) bool {
 		case dragMoveRegion:
 			s.sel = moveRegion(s.sel, p.X-s.last.X, p.Y-s.last.Y, w, h)
 		case dragResizeRegion:
-			s.sel = resizeRegion(s.sel, s.handle, p)
+			target := p
+			if !altHeld {
+				if idx := v.snapIdx.Load(); idx != nil {
+					const snapRadius = 5.0
+					switch s.handle {
+					case 0, 1, 2, 3:
+						target.X = idx.SnapX(target.X, s.sel.Y, s.sel.Y+s.sel.H, snapRadius, s.full)
+						target.Y = idx.SnapY(target.Y, s.sel.X, s.sel.X+s.sel.W, snapRadius, s.full)
+					case 4, 6:
+						target.Y = idx.SnapY(target.Y, s.sel.X, s.sel.X+s.sel.W, snapRadius, s.full)
+					case 5, 7:
+						target.X = idx.SnapX(target.X, s.sel.Y, s.sel.Y+s.sel.H, snapRadius, s.full)
+					}
+				}
+			}
+			s.sel = resizeRegion(s.sel, s.handle, target)
 		}
 		s.last = p
 		return true
@@ -341,6 +361,19 @@ func (s *pick) key(v *pickView, ev ui.InputEvent, w, h float64) bool {
 		step := 1.0
 		if ev.Mods&ui.Shift != 0 {
 			step = 10
+		}
+		if ev.Mods&ui.Cmd != 0 {
+			switch ev.Key {
+			case ui.KeyLeft:
+				s.sel.W = max(minRegion, s.sel.W-step)
+			case ui.KeyRight:
+				s.sel.W = min(w-s.sel.X, s.sel.W+step)
+			case ui.KeyUp:
+				s.sel.H = max(minRegion, s.sel.H-step)
+			case ui.KeyDown:
+				s.sel.H = min(h-s.sel.Y, s.sel.H+step)
+			}
+			return true
 		}
 		dx, dy := 0.0, 0.0
 		switch ev.Key {

@@ -7,6 +7,7 @@ import (
 	"image"
 	"math"
 	"os"
+	"runtime"
 	"syscall"
 	"unsafe"
 
@@ -27,8 +28,18 @@ const (
 // detectNativeWindows returns visible top-level window bounds in desktop DIPs
 // (Z-order top to bottom), excluding Framely's own windows.
 func detectNativeWindows(_ context.Context, displays []mygo.Display) []image.Rectangle {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
 	user32 := syscall.NewLazyDLL("user32.dll")
 	dwmapi := syscall.NewLazyDLL("dwmapi.dll")
+
+	if setThreadDPI := user32.NewProc("SetThreadDpiAwarenessContext"); setThreadDPI.Find() == nil {
+		previous, _, _ := setThreadDPI.Call(^uintptr(3)) // PER_MONITOR_AWARE_V2 (-4)
+		if previous != 0 {
+			defer setThreadDPI.Call(previous)
+		}
+	}
 
 	enumWindows := user32.NewProc("EnumWindows")
 	isVisible := user32.NewProc("IsWindowVisible")
@@ -80,33 +91,50 @@ func detectNativeWindows(_ context.Context, displays []mygo.Display) []image.Rec
 		return nil
 	}
 
-	// Map physical pixel rectangles into MyGo display DIP coordinates.
+	// Map physical pixel rectangles into each intersecting display's DIP space
+	// so mixed-DPI multi-monitor setups and cross-monitor windows stay aligned.
 	out := make([]image.Rectangle, 0, len(phys))
 	for _, pr := range phys {
 		if len(displays) == 0 {
 			out = append(out, pr)
 			continue
 		}
-		center := image.Pt((pr.Min.X+pr.Max.X)/2, (pr.Min.Y+pr.Max.Y)/2)
-		matched := displays[0]
+		mapped := false
 		for _, d := range displays {
-			if center.In(physicalDisplay(d)) {
-				matched = d
-				break
+			pd := physicalDisplay(d)
+			clip := pr.Intersect(pd)
+			if clip.Dx() < 24 || clip.Dy() < 24 {
+				continue
+			}
+			scale := d.ScaleFactor
+			if scale <= 0 {
+				scale = 1
+			}
+			x0 := d.Bounds.X + int(math.Round(float64(clip.Min.X-pd.Min.X)/scale))
+			y0 := d.Bounds.Y + int(math.Round(float64(clip.Min.Y-pd.Min.Y)/scale))
+			x1 := d.Bounds.X + int(math.Round(float64(clip.Max.X-pd.Min.X)/scale))
+			y1 := d.Bounds.Y + int(math.Round(float64(clip.Max.Y-pd.Min.Y)/scale))
+			r := image.Rect(x0, y0, x1, y1)
+			if r.Dx() >= 24 && r.Dy() >= 24 {
+				out = append(out, r)
+				mapped = true
 			}
 		}
-		pd := physicalDisplay(matched)
-		scale := matched.ScaleFactor
-		if scale <= 0 {
-			scale = 1
-		}
-		x0 := matched.Bounds.X + int(math.Round(float64(pr.Min.X-pd.Min.X)/scale))
-		y0 := matched.Bounds.Y + int(math.Round(float64(pr.Min.Y-pd.Min.Y)/scale))
-		x1 := matched.Bounds.X + int(math.Round(float64(pr.Max.X-pd.Min.X)/scale))
-		y1 := matched.Bounds.Y + int(math.Round(float64(pr.Max.Y-pd.Min.Y)/scale))
-		r := image.Rect(x0, y0, x1, y1)
-		if r.Dx() >= 24 && r.Dy() >= 24 {
-			out = append(out, r)
+		if !mapped {
+			d := displays[0]
+			pd := physicalDisplay(d)
+			scale := d.ScaleFactor
+			if scale <= 0 {
+				scale = 1
+			}
+			x0 := d.Bounds.X + int(math.Round(float64(pr.Min.X-pd.Min.X)/scale))
+			y0 := d.Bounds.Y + int(math.Round(float64(pr.Min.Y-pd.Min.Y)/scale))
+			x1 := d.Bounds.X + int(math.Round(float64(pr.Max.X-pd.Min.X)/scale))
+			y1 := d.Bounds.Y + int(math.Round(float64(pr.Max.Y-pd.Min.Y)/scale))
+			r := image.Rect(x0, y0, x1, y1)
+			if r.Dx() >= 24 && r.Dy() >= 24 {
+				out = append(out, r)
+			}
 		}
 	}
 	return out

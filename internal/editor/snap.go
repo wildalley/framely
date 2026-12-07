@@ -36,13 +36,15 @@ func newSnapIndex(full *image.RGBA, crop image.Rectangle, display mygo.Display, 
 		return nil
 	}
 
-	// Compute edges at full resolution and max-pool into the (w × h) working
-	// grid so 1px borders are never skipped by downsampling. Requiring smoothness
-	// along the edge direction (<= 14) filters out text strokes and photo noise
-	// while preserving crisp 1px UI borders, soft shadows, and rounded cards.
+	// Compute edges at full resolution and max-pool edge gradient strength into
+	// the (w × h) working grid so 1px borders are never skipped by downsampling
+	// and high-contrast window/card borders outrank faint dividers. Requiring
+	// smoothness along the edge direction (<= 14) filters out text strokes and
+	// photo noise while preserving crisp 1px UI borders, dark-theme subtle
+	// outlines, soft shadows, and rounded cards.
 	const (
-		edge1Thresh  = 8
-		edge2Thresh  = 10
+		edge1Thresh  = 7
+		edge2Thresh  = 9
 		smoothThresh = 14
 	)
 	hRaw := make([]uint8, w*h)
@@ -65,9 +67,9 @@ func newSnapIndex(full *image.RGBA, crop image.Rectangle, display mygo.Display, 
 				gx = w - 1
 			}
 			cell := gRow + gx
-			needH := hRaw[cell] == 0
-			needV := vRaw[cell] == 0
-			if !needH && !needV {
+			curH := hRaw[cell]
+			curV := vRaw[cell]
+			if curH == 255 && curV == 255 {
 				continue
 			}
 			o := rowOff + (ox+px)*4
@@ -77,23 +79,31 @@ func newSnapIndex(full *image.RGBA, crop image.Rectangle, display mygo.Display, 
 			uo := upOff + (ox+px)*4
 			do := dnOff + (ox+px)*4
 
-			if needH {
+			if curH < 255 {
 				// Smooth horizontally along the edge, contrasting vertically across it.
 				if maxAbs3(r-int(pix[lo]), g-int(pix[lo+1]), b-int(pix[lo+2])) <= smoothThresh &&
 					maxAbs3(r-int(pix[ro]), g-int(pix[ro+1]), b-int(pix[ro+2])) <= smoothThresh {
-					if maxAbs3(r-int(pix[uo]), g-int(pix[uo+1]), b-int(pix[uo+2])) >= edge1Thresh ||
-						maxAbs3(int(pix[do])-int(pix[uo]), int(pix[do+1])-int(pix[uo+1]), int(pix[do+2])-int(pix[uo+2])) >= edge2Thresh {
-						hRaw[cell] = 1
+					g1 := maxAbs3(r-int(pix[uo]), g-int(pix[uo+1]), b-int(pix[uo+2]))
+					g2 := maxAbs3(int(pix[do])-int(pix[uo]), int(pix[do+1])-int(pix[uo+1]), int(pix[do+2])-int(pix[uo+2]))
+					if g1 >= edge1Thresh || g2 >= edge2Thresh {
+						s := uint8(min(255, max(g1, g2)))
+						if s > curH {
+							hRaw[cell] = s
+						}
 					}
 				}
 			}
-			if needV {
+			if curV < 255 {
 				// Smooth vertically along the edge, contrasting horizontally across it.
 				if maxAbs3(r-int(pix[uo]), g-int(pix[uo+1]), b-int(pix[uo+2])) <= smoothThresh &&
 					maxAbs3(r-int(pix[do]), g-int(pix[do+1]), b-int(pix[do+2])) <= smoothThresh {
-					if maxAbs3(r-int(pix[lo]), g-int(pix[lo+1]), b-int(pix[lo+2])) >= edge1Thresh ||
-						maxAbs3(int(pix[ro])-int(pix[lo]), int(pix[ro+1])-int(pix[lo+1]), int(pix[ro+2])-int(pix[lo+2])) >= edge2Thresh {
-						vRaw[cell] = 1
+					g1 := maxAbs3(r-int(pix[lo]), g-int(pix[lo+1]), b-int(pix[lo+2]))
+					g2 := maxAbs3(int(pix[ro])-int(pix[lo]), int(pix[ro+1])-int(pix[lo+1]), int(pix[ro+2])-int(pix[lo+2]))
+					if g1 >= edge1Thresh || g2 >= edge2Thresh {
+						s := uint8(min(255, max(g1, g2)))
+						if s > curV {
+							vRaw[cell] = s
+						}
 					}
 				}
 			}
@@ -107,14 +117,16 @@ func newSnapIndex(full *image.RGBA, crop image.Rectangle, display mygo.Display, 
 		pRow := hPref[y*(w+1):]
 		var acc int32
 		for x := range w {
-			hit := hRaw[y*w+x]
-			if hit == 0 && y > 0 {
-				hit = hRaw[(y-1)*w+x]
+			hit := hRaw[y*w+x] != 0
+			if !hit && y > 0 {
+				hit = hRaw[(y-1)*w+x] != 0
 			}
-			if hit == 0 && y+1 < h {
-				hit = hRaw[(y+1)*w+x]
+			if !hit && y+1 < h {
+				hit = hRaw[(y+1)*w+x] != 0
 			}
-			acc += int32(hit)
+			if hit {
+				acc++
+			}
 			pRow[x+1] = acc
 		}
 	}
@@ -124,19 +136,22 @@ func newSnapIndex(full *image.RGBA, crop image.Rectangle, display mygo.Display, 
 		pCol := vPref[x*(h+1):]
 		var acc int32
 		for y := range h {
-			hit := vRaw[y*w+x]
-			if hit == 0 && x > 0 {
-				hit = vRaw[y*w+x-1]
+			hit := vRaw[y*w+x] != 0
+			if !hit && x > 0 {
+				hit = vRaw[y*w+x-1] != 0
 			}
-			if hit == 0 && x+1 < w {
-				hit = vRaw[y*w+x+1]
+			if !hit && x+1 < w {
+				hit = vRaw[y*w+x+1] != 0
 			}
-			acc += int32(hit)
+			if hit {
+				acc++
+			}
 			pCol[y+1] = acc
 		}
 	}
 
-	// Project native OS window rects (desktop DIPs) into this display's local DIPs.
+	// Project native OS window rects (desktop DIPs, Z-order top to bottom) into
+	// this display's local DIPs, dropping windows fully occluded by a higher-Z window.
 	b := display.Bounds
 	dispRect := image.Rect(b.X, b.Y, b.X+b.Width, b.Y+b.Height)
 	var native []doc.Rect
@@ -145,12 +160,23 @@ func newSnapIndex(full *image.RGBA, crop image.Rectangle, display mygo.Display, 
 		if clipped.Dx() < 24 || clipped.Dy() < 24 {
 			continue
 		}
-		native = append(native, doc.Rect{
+		cand := doc.Rect{
 			X: float64(clipped.Min.X - b.X),
 			Y: float64(clipped.Min.Y - b.Y),
 			W: float64(clipped.Dx()),
 			H: float64(clipped.Dy()),
-		})
+		}
+		occluded := false
+		for _, above := range native {
+			if rectContains(above, cand, 2) {
+				occluded = true
+				break
+			}
+		}
+		if occluded {
+			continue
+		}
+		native = append(native, cand)
 	}
 
 	return &snapIndex{
@@ -207,29 +233,44 @@ func (idx *snapIndex) Candidates(dipX, dipY float64, full *image.RGBA, minimum i
 
 	var cands []snapCandidate
 
-	// 1. Native OS / compositor windows containing the pointer.
+	// 1. Native OS / compositor windows containing the pointer (Z-order top to bottom).
+	// Only the topmost window containing the pointer injects structural walls into
+	// visual box detection so occluded background windows never slice through a
+	// foreground window; larger partially-visible windows underneath remain
+	// selectable when cycling outward with Wheel / Tab.
 	var nativeL, nativeR, nativeT, nativeB []int
-	for _, nr := range idx.nativeRects {
+	var topNative *doc.Rect
+	for i := range idx.nativeRects {
+		nr := idx.nativeRects[i]
 		if !nr.Contains(pt) {
 			continue
 		}
-		cands = append(cands, snapCandidate{rect: nr, score: 1.5, native: true})
-		gx0 := clampInt(int(math.Round(nr.X*float64(idx.w)/idx.dipW)), 0, idx.w-1)
-		gx1 := clampInt(int(math.Round((nr.X+nr.W)*float64(idx.w)/idx.dipW)), 0, idx.w-1)
-		gy0 := clampInt(int(math.Round(nr.Y*float64(idx.h)/idx.dipH)), 0, idx.h-1)
-		gy1 := clampInt(int(math.Round((nr.Y+nr.H)*float64(idx.h)/idx.dipH)), 0, idx.h-1)
-		if gx0 < cx {
-			nativeL = append(nativeL, gx0)
+		if topNative != nil && rectContains(*topNative, nr, 2) {
+			continue
 		}
-		if gx1 > cx {
-			nativeR = append(nativeR, gx1)
+		score := 1.5
+		if topNative == nil {
+			top := nr
+			topNative = &top
+			score = 1.65
+			gx0 := clampInt(int(math.Round(nr.X*float64(idx.w)/idx.dipW)), 0, idx.w-1)
+			gx1 := clampInt(int(math.Round((nr.X+nr.W)*float64(idx.w)/idx.dipW)), 0, idx.w-1)
+			gy0 := clampInt(int(math.Round(nr.Y*float64(idx.h)/idx.dipH)), 0, idx.h-1)
+			gy1 := clampInt(int(math.Round((nr.Y+nr.H)*float64(idx.h)/idx.dipH)), 0, idx.h-1)
+			if gx0 < cx {
+				nativeL = append(nativeL, gx0)
+			}
+			if gx1 > cx {
+				nativeR = append(nativeR, gx1)
+			}
+			if gy0 < cy {
+				nativeT = append(nativeT, gy0)
+			}
+			if gy1 > cy {
+				nativeB = append(nativeB, gy1)
+			}
 		}
-		if gy0 < cy {
-			nativeT = append(nativeT, gy0)
-		}
-		if gy1 > cy {
-			nativeB = append(nativeB, gy1)
-		}
+		cands = append(cands, snapCandidate{rect: nr, score: score, native: true})
 	}
 
 	// 2. Structural visual UI boxes enclosing (cx, cy) — fast grid-only pass.
@@ -429,7 +470,7 @@ func (idx *snapIndex) detectVisualBoxes(cx, cy int, nativeL, nativeR, nativeT, n
 					if realEdges < 2 {
 						continue
 					}
-					score := avg
+					score := avg + idx.boxEdgeStrength(l.pos, th.w.pos, r.pos, bh.w.pos)*0.25
 					if realEdges == 4 {
 						score += 0.15
 					}
@@ -802,11 +843,155 @@ func refineHorizontalEdge(full *image.RGBA, crop image.Rectangle, py, x0, x1, ra
 	return bestY
 }
 
+func (idx *snapIndex) boxEdgeStrength(l, t, r, b int) float64 {
+	const samples = 8
+	var sum, count int
+	sampleH := func(y int) {
+		if y <= 0 || y >= idx.h-1 || r <= l+2 {
+			return
+		}
+		for i := 1; i <= samples; i++ {
+			x := l + (r-l)*i/(samples+1)
+			v := int(idx.hRaw[y*idx.w+x])
+			if y > 0 {
+				v = max(v, int(idx.hRaw[(y-1)*idx.w+x]))
+			}
+			if y+1 < idx.h {
+				v = max(v, int(idx.hRaw[(y+1)*idx.w+x]))
+			}
+			sum += v
+			count++
+		}
+	}
+	sampleV := func(x int) {
+		if x <= 0 || x >= idx.w-1 || b <= t+2 {
+			return
+		}
+		for i := 1; i <= samples; i++ {
+			y := t + (b-t)*i/(samples+1)
+			v := int(idx.vRaw[y*idx.w+x])
+			if x > 0 {
+				v = max(v, int(idx.vRaw[y*idx.w+x-1]))
+			}
+			if x+1 < idx.w {
+				v = max(v, int(idx.vRaw[y*idx.w+x+1]))
+			}
+			sum += v
+			count++
+		}
+	}
+	sampleH(t)
+	sampleH(b)
+	sampleV(l)
+	sampleV(r)
+	if count == 0 {
+		return 0
+	}
+	return math.Min(1, float64(sum)/float64(count)/96.0)
+}
+
+// SnapX snaps a dragged vertical edge near dipX (spanning [y0, y1]) to the
+// closest native window border or strong vertical UI wall within radiusDIP.
+func (idx *snapIndex) SnapX(dipX, y0, y1, radiusDIP float64, full *image.RGBA) float64 {
+	if idx == nil || idx.dipW <= 0 || radiusDIP <= 0 {
+		return dipX
+	}
+	bestX, bestDist := dipX, radiusDIP+0.001
+	for _, nr := range idx.nativeRects {
+		if nr.Y+nr.H < y0-radiusDIP || nr.Y > y1+radiusDIP {
+			continue
+		}
+		for _, edge := range [2]float64{nr.X, nr.X + nr.W} {
+			if d := math.Abs(edge - dipX); d < bestDist {
+				bestDist, bestX = d, edge
+			}
+		}
+	}
+	if bestDist <= radiusDIP {
+		return clamp(bestX, 0, idx.dipW)
+	}
+	cx := clampInt(int(math.Round(dipX*float64(idx.w)/idx.dipW)), 0, idx.w-1)
+	cy := clampInt(int(math.Round(((y0+y1)/2)*float64(idx.h)/idx.dipH)), 0, idx.h-1)
+	radGrid := max(1, int(math.Ceil(radiusDIP*float64(idx.w)/idx.dipW)))
+	minRun := max(14, idx.h/36)
+	sx := idx.dipW / float64(idx.crop.Dx())
+	for gx := max(1, cx-radGrid); gx <= min(idx.w-2, cx+radGrid); gx++ {
+		if idx.vRaw[cy*idx.w+gx] == 0 {
+			continue
+		}
+		s0, s1 := idx.vSpanAround(gx, cy)
+		if s1-s0+1 < minRun {
+			continue
+		}
+		px := gx * idx.ds
+		if full != nil && idx.ds > 1 {
+			px = refineVerticalEdge(full, idx.crop, px, s0*idx.ds, (s1+1)*idx.ds, idx.ds)
+		}
+		edge := float64(px) * sx
+		if d := math.Abs(edge - dipX); d < bestDist {
+			bestDist, bestX = d, edge
+		}
+	}
+	return clamp(bestX, 0, idx.dipW)
+}
+
+// SnapY snaps a dragged horizontal edge near dipY (spanning [x0, x1]) to the
+// closest native window border or strong horizontal UI wall within radiusDIP.
+func (idx *snapIndex) SnapY(dipY, x0, x1, radiusDIP float64, full *image.RGBA) float64 {
+	if idx == nil || idx.dipH <= 0 || radiusDIP <= 0 {
+		return dipY
+	}
+	bestY, bestDist := dipY, radiusDIP+0.001
+	for _, nr := range idx.nativeRects {
+		if nr.X+nr.W < x0-radiusDIP || nr.X > x1+radiusDIP {
+			continue
+		}
+		for _, edge := range [2]float64{nr.Y, nr.Y + nr.H} {
+			if d := math.Abs(edge - dipY); d < bestDist {
+				bestDist, bestY = d, edge
+			}
+		}
+	}
+	if bestDist <= radiusDIP {
+		return clamp(bestY, 0, idx.dipH)
+	}
+	cy := clampInt(int(math.Round(dipY*float64(idx.h)/idx.dipH)), 0, idx.h-1)
+	cx := clampInt(int(math.Round(((x0+x1)/2)*float64(idx.w)/idx.dipW)), 0, idx.w-1)
+	radGrid := max(1, int(math.Ceil(radiusDIP*float64(idx.h)/idx.dipH)))
+	minRun := max(14, idx.w/36)
+	sy := idx.dipH / float64(idx.crop.Dy())
+	for gy := max(1, cy-radGrid); gy <= min(idx.h-2, cy+radGrid); gy++ {
+		if idx.hRaw[gy*idx.w+cx] == 0 {
+			continue
+		}
+		s0, s1 := idx.hSpanAround(cx, gy)
+		if s1-s0+1 < minRun {
+			continue
+		}
+		py := gy * idx.ds
+		if full != nil && idx.ds > 1 {
+			py = refineHorizontalEdge(full, idx.crop, py, s0*idx.ds, (s1+1)*idx.ds, idx.ds)
+		}
+		edge := float64(py) * sy
+		if d := math.Abs(edge - dipY); d < bestDist {
+			bestDist, bestY = d, edge
+		}
+	}
+	return clamp(bestY, 0, idx.dipH)
+}
+
 func rectClose(a, b doc.Rect, tol float64) bool {
 	return math.Abs(a.X-b.X) <= tol &&
 		math.Abs(a.Y-b.Y) <= tol &&
 		math.Abs((a.X+a.W)-(b.X+b.W)) <= tol &&
 		math.Abs((a.Y+a.H)-(b.Y+b.H)) <= tol
+}
+
+func rectContains(outer, inner doc.Rect, tol float64) bool {
+	return inner.X >= outer.X-tol &&
+		inner.Y >= outer.Y-tol &&
+		inner.X+inner.W <= outer.X+outer.W+tol &&
+		inner.Y+inner.H <= outer.Y+outer.H+tol
 }
 
 func clampInt(v, lo, hi int) int {

@@ -258,3 +258,90 @@ func TestAutoSnapWorstCaseBusy2KStaysFast(t *testing.T) {
 		t.Fatalf("Candidates too slow on busy 2K screen: avg=%v", avgQuery)
 	}
 }
+
+func TestAutoSnapFiltersOccludedLowerZNativeWindows(t *testing.T) {
+	full := image.NewRGBA(image.Rect(0, 0, 800, 600))
+	fillRect(full, full.Bounds(), color.RGBA{240, 240, 240, 255})
+	display := mygo.Display{Bounds: mygo.Rectangle{Width: 800, Height: 600}, ScaleFactor: 1}
+	// Z-order top to bottom: front covers hidden completely; back extends outside front.
+	front := image.Rect(100, 100, 500, 400)
+	hidden := image.Rect(140, 140, 420, 340)
+	back := image.Rect(50, 50, 700, 550)
+	idx := newSnapIndex(full, full.Bounds(), display, []image.Rectangle{front, hidden, back})
+
+	cands := idx.Candidates(250, 250, full, image.Pt(4, 4))
+	wantHidden := doc.Rect{X: 140, Y: 140, W: 280, H: 200}
+	wantFront := doc.Rect{X: 100, Y: 100, W: 400, H: 300}
+	wantBack := doc.Rect{X: 50, Y: 50, W: 650, H: 500}
+	var gotFront, gotBack bool
+	for _, c := range cands {
+		if rectClose(c, wantHidden, 4) {
+			t.Fatalf("occluded background window leaked into candidates: %+v", cands)
+		}
+		if rectClose(c, wantFront, 4) {
+			gotFront = true
+		}
+		if rectClose(c, wantBack, 4) {
+			gotBack = true
+		}
+	}
+	if !gotFront || !gotBack {
+		t.Fatalf("expected foreground and partially-visible outer window, got front=%v back=%v cands=%+v", gotFront, gotBack, cands)
+	}
+}
+
+func TestAutoSnapAltDisablesSnapResizeSnapsEdgesAndCtrlArrowsResize(t *testing.T) {
+	full := image.NewRGBA(image.Rect(0, 0, 800, 600))
+	fillRect(full, full.Bounds(), color.RGBA{240, 242, 245, 255})
+	win := image.Rect(100, 80, 500, 380)
+	fillRect(full, win, color.RGBA{255, 255, 255, 255})
+	strokeRect(full, win, color.RGBA{80, 90, 100, 255}, 2)
+
+	display := mygo.Display{Bounds: mygo.Rectangle{Width: 800, Height: 600}, ScaleFactor: 1}
+	v := &pickView{display: display, crop: full.Bounds()}
+	v.snapIdx.Store(newSnapIndex(full, v.crop, display, []image.Rectangle{win}))
+
+	s := &pick{
+		full:      full,
+		bitmap:    ui.NewBitmap(full).Pixelated(),
+		result:    make(chan pickResult, 1),
+		snapReady: true,
+		opts:      PickOptions{Minimum: image.Pt(4, 4), Actions: true},
+	}
+
+	// Normal hover activates snap; holding Alt hides it; releasing Alt restores it.
+	s.input(v, ui.InputEvent{Kind: ui.InputPointerMove, X: 250, Y: 200}, 800, 600)
+	if !s.snapShown {
+		t.Fatal("expected hover snap without Alt")
+	}
+	s.input(v, ui.InputEvent{Kind: ui.InputPointerMove, X: 255, Y: 200, Mods: ui.Alt}, 800, 600)
+	if s.snapShown {
+		t.Fatal("expected Alt to temporarily hide auto-snap")
+	}
+	s.input(v, ui.InputEvent{Kind: ui.InputPointerMove, X: 255, Y: 200}, 800, 600)
+	if !s.snapShown {
+		t.Fatal("expected auto-snap to resume once Alt is released")
+	}
+
+	// Lock a selection and drag its right handle within 3 DIPs of win's right edge (500):
+	// magnetic snap pulls it flush to 500; holding Alt keeps exact cursor X=497.
+	s.startAdjusting(v, doc.Rect{X: 150, Y: 120, W: 300, H: 200})
+	s.input(v, ui.InputEvent{Kind: ui.InputPointerDown, X: 450, Y: 220}, 800, 600)
+	s.input(v, ui.InputEvent{Kind: ui.InputPointerMove, X: 497, Y: 220}, 800, 600)
+	if math.Abs((s.sel.X+s.sel.W)-500) > 1 {
+		t.Fatalf("expected magnetic edge snap to 500, got right=%g", s.sel.X+s.sel.W)
+	}
+	s.input(v, ui.InputEvent{Kind: ui.InputPointerMove, X: 497, Y: 220, Mods: ui.Alt}, 800, 600)
+	if math.Abs((s.sel.X+s.sel.W)-497) > 0.5 {
+		t.Fatalf("expected Alt to bypass magnetic snap, got right=%g", s.sel.X+s.sel.W)
+	}
+	s.input(v, ui.InputEvent{Kind: ui.InputPointerUp, X: 497, Y: 220, Mods: ui.Alt}, 800, 600)
+
+	// Ctrl+Arrow resizes width/height by 1 DIP; Ctrl+Shift+Arrow by 10 DIPs.
+	origW, origH := s.sel.W, s.sel.H
+	s.input(v, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyRight, Mods: ui.Cmd}, 800, 600)
+	s.input(v, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyDown, Mods: ui.Cmd | ui.Shift}, 800, 600)
+	if math.Abs(s.sel.W-(origW+1)) > 0.01 || math.Abs(s.sel.H-(origH+10)) > 0.01 {
+		t.Fatalf("expected Ctrl+Arrow resize (+1,+10), got W=%g->%g H=%g->%g", origW, s.sel.W, origH, s.sel.H)
+	}
+}
