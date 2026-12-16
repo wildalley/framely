@@ -421,8 +421,12 @@ func (a *App) moveLayer(dir int) {
 }
 
 func iconButton(c *ui.Context, key string, svg *ui.SVG, label string, disabled bool) ui.Element {
+	return iconButtonTip(c, key, svg, label, label, disabled)
+}
+
+func iconButtonTip(c *ui.Context, key string, svg *ui.SVG, label, tip string, disabled bool) ui.Element {
 	b := ui.Button(c.Key(key), "").Size(32, 32).Padding(0).Radius(8).Center().Shrink(0).
-		Label(label).Tooltip(label).Disabled(disabled).
+		Label(label).Tooltip(tip).Disabled(disabled).
 		Border(0, ui.Transparent)
 	bg := ui.Transparent
 	if !disabled {
@@ -437,8 +441,12 @@ func iconButton(c *ui.Context, key string, svg *ui.SVG, label string, disabled b
 }
 
 func iconToggle(c *ui.Context, key string, svg *ui.SVG, label string, on *bool, disabled bool) ui.Element {
+	return iconToggleTip(c, key, svg, label, label, on, disabled)
+}
+
+func iconToggleTip(c *ui.Context, key string, svg *ui.SVG, label, tip string, on *bool, disabled bool) ui.Element {
 	b := ui.Toggle(c.Key(key), on, "").Size(32, 32).Padding(0).Radius(8).Center().Shrink(0).
-		Label(label).Tooltip(label).Disabled(disabled).
+		Label(label).Tooltip(tip).Disabled(disabled).
 		Border(0, ui.Transparent)
 	bg := ui.Transparent
 	switch {
@@ -525,8 +533,7 @@ func (a *App) bottomBar(c *ui.Context, width float32) ui.Element {
 
 		// Full appearance & image-corner popover right next to the drawing tools.
 		styleOpen := a.panel == PanelStyle
-		styleAnchor = iconToggle(c, "style", iconPalette, "样式", &styleOpen, a.busy).
-			Tooltip("样式与截图圆角")
+		styleAnchor = iconToggleTip(c, "style", iconPalette, "样式", "样式与截图圆角", &styleOpen, a.busy)
 		if styleAnchor.Changed() {
 			if styleOpen {
 				if a.activeStyle() == nil {
@@ -549,8 +556,7 @@ func (a *App) bottomBar(c *ui.Context, width float32) ui.Element {
 				a.redo()
 			}
 			cropping := a.cropping
-			if iconToggle(c, "crop", iconCrop, "裁剪图片 (C)", &cropping, a.busy || a.pixels == nil).
-				Tooltip("裁剪图片 (C)").Changed() {
+			if iconToggle(c, "crop", iconCrop, "裁剪图片 (C)", &cropping, a.busy || a.pixels == nil).Changed() {
 				if cropping {
 					a.startCrop()
 				} else {
@@ -584,8 +590,7 @@ func (a *App) bottomBar(c *ui.Context, width float32) ui.Element {
 			if a.ocrRunning {
 				ocrLabel = "取消文字识别"
 			}
-			if iconToggle(c, "ocr", iconOCR, ocrLabel, &ocrOn, a.OnOCRResult == nil || a.busy).
-				Tooltip("识别当前图片中的文字 (" + commandKey() + "+Shift+O)；右键画布可框选识别").Changed() {
+			if iconToggleTip(c, "ocr", iconOCR, ocrLabel, "识别当前图片中的文字 ("+commandKey()+"+Shift+O)；右键画布可框选识别", &ocrOn, a.OnOCRResult == nil || a.busy).Changed() {
 				if a.ocrRunning {
 					if a.ocrCancel != nil {
 						a.ocrCancel()
@@ -596,7 +601,7 @@ func (a *App) bottomBar(c *ui.Context, width float32) ui.Element {
 			}
 
 			pinned := a.pinned
-			if iconToggle(c, "pin", iconPin, "钉在屏幕上", &pinned, false).Tooltip("钉在屏幕上：只留图片，置于最前").Changed() {
+			if iconToggleTip(c, "pin", iconPin, "钉在屏幕上", "钉在屏幕上：只留图片，置于最前", &pinned, false).Changed() {
 				a.deferUI(a.TogglePin)
 			}
 
@@ -604,24 +609,21 @@ func (a *App) bottomBar(c *ui.Context, width float32) ui.Element {
 
 			toolbarDivider(c, "div-capture")
 
-			if iconButton(c, "capture", iconCapture, "新截图", a.busy || a.OnCapture == nil).
-				Tooltip("新截图 (" + commandKey() + "+Shift+S)").Clicked() {
+			if iconButtonTip(c, "capture", iconCapture, "新截图", "新截图 ("+commandKey()+"+Shift+S)", a.busy || a.OnCapture == nil).Clicked() {
 				a.OnCapture()
 			}
 			scrollTip := "长截图 (" + commandKey() + "+Shift+L)"
 			if a.selection != nil {
 				scrollTip = "长截图：沿用本次选区 (" + commandKey() + "+Shift+L)"
 			}
-			if iconButton(c, "scroll", iconScroll, "长截图", a.busy || a.OnScroll == nil).
-				Tooltip(scrollTip).Clicked() {
+			if iconButtonTip(c, "scroll", iconScroll, "长截图", scrollTip, a.busy || a.OnScroll == nil).Clicked() {
 				a.OnScroll()
 			}
 			recordTip := "录制屏幕区域"
 			if a.selection != nil {
 				recordTip = "录屏：沿用本次选区"
 			}
-			if iconButton(c, "record", iconRecord, "录屏", a.busy || a.OnRecord == nil).
-				Tooltip(recordTip).Clicked() {
+			if iconButtonTip(c, "record", iconRecord, "录屏", recordTip, a.busy || a.OnRecord == nil).Clicked() {
 				a.OnRecord()
 			}
 			if iconButton(c, "settings", iconSettings, "设置与快捷键", a.OnSettings == nil).Clicked() {

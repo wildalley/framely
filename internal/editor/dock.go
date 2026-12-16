@@ -101,6 +101,20 @@ func (a *App) syncDockPassThrough() {
 	}
 }
 
+const (
+	glassDockPadTop    = 8
+	glassDockPadX      = 22
+	glassDockPadBottom = 22
+	// glassDockMinHeight reserves transparent space below the main glass toolbar
+	// for both the contextual style/crop strip and downward tooltips. MyGo lays
+	// tooltips out inside the flyout window and clamps their height to available
+	// vertical room; keeping this floor prevents tooltips from being squished
+	// when the style bar closes (select mode, style popover open, etc.) and
+	// avoids Wayland/GTK flyout unmap/remap flicker when toggling the style bar.
+	glassDockMinHeight = glassDockPadTop + glassBottomBarHeight + glassDockGap + glassSubBarHeight + glassDockPadBottom
+	glassDockMaxHeight = glassDockMinHeight + 24
+)
+
 func (a *App) syncExternalDock() {
 	if a.closed || a.win == nil {
 		return
@@ -124,11 +138,12 @@ func (a *App) syncExternalDock() {
 			Placement:  mygo.PlacementBottom,
 			Gap:        2,
 			Width:      dockW,
-			Height:     glassBottomBarHeight + 26,
+			Height:     glassDockMinHeight,
 			FitContent: true,
 			MinWidth:   dockW,
+			MinHeight:  glassDockMinHeight,
 			MaxWidth:   maxW,
-			MaxHeight:  glassBottomBarHeight + glassSubBarHeight + glassDockGap + 40,
+			MaxHeight:  glassDockMaxHeight,
 			Focusable:  false,
 			Shadow:     false,
 			Hidden:     true,
@@ -184,13 +199,13 @@ func (a *App) glassDockView(c *ui.Context) {
 	brand.Apply(c)
 	c.Root().Background(ui.Transparent)
 	ww, _ := c.Size()
-	// Reserve transparent padding around the pills so their rounded corners and
-	// soft drop shadows never clip against the flyout window edges.
-	const dockPadX = 22
-	barW := max(float32(minWidth), ww-dockPadX*2)
+	// Reserve transparent padding around the pills so their rounded corners,
+	// soft drop shadows and downward tooltips never clip against the flyout
+	// window edges.
+	barW := max(float32(minWidth), ww-glassDockPadX*2)
 	before := a.uiRevision()
-	ui.Column(c.Key("external-glass-dock")).FillWidth().
-		Padding(8, dockPadX, 18, dockPadX).Gap(glassDockGap).
+	ui.Column(c.Key("external-glass-dock")).Label("玻璃工具栏").FillWidth().MinHeight(glassDockMinHeight).
+		Padding(glassDockPadTop, glassDockPadX, glassDockPadBottom, glassDockPadX).Gap(glassDockGap).
 		AlignItems(ui.Center).Background(ui.Transparent).
 		Children(func() {
 			a.bottomBar(c, barW)

@@ -394,7 +394,7 @@ func (a *App) fitZoom() float64 {
 	if a.usesExternalDock() {
 		// Leave comfortable room below the screenshot for the attached glass
 		// toolbar flyout so it stays underneath instead of flipping on top.
-		reserveH = float64(glassBottomBarHeight + glassSubBarHeight + glassDockGap + 24)
+		reserveH = float64(glassDockMinHeight + 4)
 	}
 	h := math.Max(120, float64(area.Height)-reserveH-24)
 	z := math.Min(1, math.Min(w/float64(a.image.Width), h/float64(a.image.Height)))
@@ -543,7 +543,7 @@ func (a *App) fitWindow(center bool) {
 		area := a.workArea()
 		topOffset := 0
 		if a.usesExternalDock() {
-			topOffset = (glassBottomBarHeight + glassSubBarHeight + 16) / 2
+			topOffset = glassDockMinHeight / 2
 		}
 		a.win.SetPosition(area.X+max(0, (area.Width-w)/2), area.Y+max(0, (area.Height-h)/2-topOffset))
 	}
@@ -569,7 +569,7 @@ func (a *App) wantedSize() (int, int) {
 	minH := a.minWindowHeight()
 	maxH := max(minH, area.Height-24)
 	if a.usesExternalDock() {
-		maxH = max(minH, area.Height-glassBottomBarHeight-glassSubBarHeight-glassDockGap-36)
+		maxH = max(minH, area.Height-glassDockMinHeight-12)
 	}
 	w = min(max(w, minW), max(minW, area.Width-24))
 	h = min(max(h, minH), maxH)

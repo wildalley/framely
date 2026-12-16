@@ -5,10 +5,12 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/wildalley/framely/internal/brand"
 	"github.com/wildalley/framely/internal/doc"
+	"github.com/wildalley/framely/internal/ocr"
 )
 
 func dumpGlassPreview(t *testing.T, name string, tt *ui.Tester) {
@@ -94,5 +96,95 @@ func TestGlassModeRendersEditorStylePopoverAndOverlayCleanly(t *testing.T) {
 		if img := overlayTT.Image(); img == nil {
 			t.Fatal("overlay glass render failed")
 		}
+	}
+}
+
+func TestGlassExternalDockTooltipsAreNotSquished(t *testing.T) {
+	defer brand.SetGlass(false)
+	brand.SetGlass(true)
+
+	measureTip := func(tt *ui.Tester, targetLabel string) (ui.Rect, int) {
+		t.Helper()
+		r, ok := tt.Find(targetLabel)
+		if !ok {
+			t.Fatalf("button %q not found", targetLabel)
+		}
+		tt.Move(0, 0)
+		tt.Advance(time.Second)
+		tt.Move(r.X+r.W/2, r.Y+r.H/2)
+		tt.Advance(time.Second)
+		var tips []ui.AccessInfo
+		for _, info := range tt.AccessAll() {
+			if info.Role == ui.RoleTooltip {
+				tips = append(tips, info)
+			}
+		}
+		if len(tips) == 0 {
+			t.Fatalf("expected tooltip for %q, found none (texts=%v)", targetLabel, tt.Texts())
+		}
+		return tips[0].Bounds, len(tips)
+	}
+
+	cases := []struct {
+		name    string
+		setup   func(*App)
+		targets []string
+	}{
+		{
+			name: "select-mode-no-stylebar",
+			setup: func(a *App) {
+				a.tool = doc.ToolSelect
+				a.selected = ""
+				a.panel = PanelNone
+			},
+			targets: []string{"选择 (V)", "画笔 (P)", "样式", "缩放比例", "识别文字", "关闭图片"},
+		},
+		{
+			name: "style-popover-open-hides-stylebar",
+			setup: func(a *App) {
+				a.tool = doc.ToolText
+				a.panel = PanelStyle
+			},
+			targets: []string{"画笔 (P)", "样式", "缩放比例", "识别文字", "关闭图片"},
+		},
+		{
+			name: "stylebar-open",
+			setup: func(a *App) {
+				a.tool = doc.ToolText
+				a.panel = PanelNone
+			},
+			targets: []string{"画笔 (P)", "样式", "识别文字", "更多样式"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			a, _ := textApp()
+			a.OnOCRResult = func(ocr.Result) {}
+			tc.setup(a)
+
+			dockTT := ui.NewTester(a.glassDockView, 840, glassDockMinHeight)
+			tallTT := ui.NewTester(a.glassDockView, 840, 320)
+
+			if dockRoot, ok := tallTT.Find("玻璃工具栏"); !ok {
+				t.Fatal("external glass dock root missing")
+			} else if dockRoot.H < float32(glassDockMinHeight)-0.5 {
+				t.Fatalf("external glass dock shrank below min height: got=%v min=%d", dockRoot.H, glassDockMinHeight)
+			}
+
+			for _, label := range tc.targets {
+				got, count := measureTip(dockTT, label)
+				want, tallCount := measureTip(tallTT, label)
+				if count != 1 || tallCount != 1 {
+					t.Errorf("%s: expected 1 tooltip, got dock=%d tall=%d", label, count, tallCount)
+				}
+				if got.H < 20 || got.H < want.H-1 {
+					t.Errorf("%s: tooltip height clipped: got=%+v want=%+v", label, got, want)
+				}
+				if got.Y < 0 || got.Y+got.H > float32(glassDockMinHeight)+0.5 {
+					t.Errorf("%s: tooltip outside dock bounds [0,%d]: got=%+v", label, glassDockMinHeight, got)
+				}
+			}
+		})
 	}
 }
