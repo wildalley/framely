@@ -91,3 +91,18 @@ func TestQuickScrollRegionStartsOnReleaseWithoutConfirmation(t *testing.T) {
 		}
 	}
 }
+
+func TestQuickVideoRegionShowsVideoMinimumHint(t *testing.T) {
+	p := &imagePicker{
+		bounds:  image.Rect(0, 0, 800, 500),
+		bitmap:  ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 800, 500))),
+		result:  make(chan regionChoice, 1),
+		title:   "框选录屏区域，松开开始录制",
+		quick:   true,
+		minimum: image.Pt(64, 64),
+	}
+	tt := ui.NewTester(p.view, 600, 500)
+	if !tt.HasText("框选至少 64 × 64 像素，松开立即开始。Esc 取消。") {
+		t.Fatalf("video region picker showed wrong hint: %v", tt.Texts())
+	}
+}

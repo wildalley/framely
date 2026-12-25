@@ -197,6 +197,10 @@ func (a *App) canvasInput(ev ui.InputEvent, zoom float64) bool {
 		if ev.Button != 0 {
 			return false // MyGo opens the native context menu.
 		}
+		if ev.Mods&ui.Alt != 0 {
+			a.finishEditing()
+			return false // Let DragWindow move the editor in any tool mode.
+		}
 		a.finishEditing()
 		return a.pointerDown(ev, zoom)
 	case ui.InputPointerMove:
@@ -474,7 +478,7 @@ func (a *App) canvas(c *ui.Context, zoom float64) ui.Element {
 			box.Cursor(ui.CursorMove)
 		}
 	}
-	if a.tool == doc.ToolSelect && a.drag == nil && !a.cropping && (!a.canPan() || (!a.userZoomed && math.Abs(a.panX) < 0.5 && math.Abs(a.panY) < 0.5)) {
+	if a.drag == nil && a.cropDrag == nil && (!a.canPan() || (!a.userZoomed && math.Abs(a.panX) < 0.5 && math.Abs(a.panY) < 0.5)) {
 		box.DragWindow()
 	}
 	box.HandleInput(func(ev ui.InputEvent) bool { return a.canvasInput(ev, zoom) })

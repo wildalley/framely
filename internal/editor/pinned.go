@@ -37,14 +37,12 @@ func (a *App) pinnedView(c *ui.Context) {
 		CornerRatio: a.history.ImageCornerRatio(),
 		Strokes:     &a.strokes,
 	}
-	root := ui.Box(c.Key("pinned")).Label("钉住的图片").Tooltip("Tab 显示操作；菜单键或 Shift+F10 打开菜单").Focusable().FocusRingOffset(-2).Fill().DragWindow().ContextMenu(a.contextMenu)
+	// Keep keyboard focus on the outer box and place DragWindow on a separate
+	// non-focusable child surface: MyGo suppresses window dragging on elements
+	// that carry any other interactive flag such as Focusable.
+	root := ui.Box(c.Key("pinned")).Label("钉住的图片").Tooltip("拖动移动 · 滚轮缩放 · 双击编辑 · Tab 显示操作").Focusable().FocusRingOffset(-2).Fill().ContextMenu(a.contextMenu)
 	root.HandleInput(func(ev ui.InputEvent) bool {
 		switch ev.Kind {
-		case ui.InputPointerDown:
-			if ev.Button == 0 && ev.Clicks >= 2 {
-				a.deferUI(a.TogglePin)
-				return true
-			}
 		case ui.InputScroll:
 			if ev.DY != 0 {
 				if ev.Mods&(ui.Cmd|ui.Alt) != 0 {
@@ -75,9 +73,22 @@ func (a *App) pinnedView(c *ui.Context) {
 				render.Draw(p, scene)
 			})
 		})
-		p.Stroke(r, brand.Selection(p.Theme().Dark).Alpha(.85), 0, 1)
+		// Dual-layer border: an inner contrast halo plus an outer crisp frame
+		// keeps pinned images clearly separated from both light and dark apps.
+		innerHalo := ui.RGBA(255, 255, 255, .58)
+		if p.Theme().Dark {
+			innerHalo = ui.RGBA(0, 0, 0, .42)
+		}
+		if r.W > 4 && r.H > 4 {
+			p.Stroke(ui.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 2}, innerHalo, 0, 1)
+		}
+		p.Stroke(r, brand.Selection(p.Theme().Dark).Alpha(.88), 0, 1)
 	})
 	root.Children(func() {
+		drag := ui.Box(c.Key("pinned-drag")).Fill().DragWindow()
+		if drag.WindowDoubleClicked() {
+			a.deferUI(a.TogglePin)
+		}
 		if (root.Hovered() || root.FocusWithin()) && ww >= capsuleMinWidth && wh >= 48 {
 			a.pinCapsule(c, ww)
 		}
@@ -89,8 +100,8 @@ func (a *App) pinCapsule(c *ui.Context, ww float32) {
 	ui.Row(c.Key("pin-capsule")).Role(ui.RoleToolbar).FocusGroup(ui.Horizontal).Label("钉图操作").
 		Absolute().Bottom(8).Left(0).Right(0).Margin(0, 0).Justify(ui.Center).PassThrough().Children(func() {
 		body := ui.Row(c.Key("pin-capsule-body")).Height(36).Padding(2).Gap(2).Radius(18).AlignItems(ui.Center).
-			Shadow(0, 4, 14, 0, ui.RGBA(0, 0, 0, .18))
-		brand.ApplyGlass(body, 0.12, t.Background.Alpha(.94), t.Border)
+			Shadow(0, 4, 14, 0, ui.RGBA(0, 0, 0, .20))
+		brand.ApplyFloatingGlass(c, body, 0.12, t.Background.Alpha(.94), t.Border)
 		body.Children(func() {
 			if iconButton(c, "pin-edit", iconPen, "编辑（双击图片）", false).Radius(16).Clicked() {
 				a.deferUI(a.TogglePin)

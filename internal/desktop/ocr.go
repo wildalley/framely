@@ -473,6 +473,8 @@ func (v *ocrWindow) view(c *ui.Context) {
 					charToggle := ui.Toggle(c, &v.characters, "单字").Tooltip("拆成单字，精确选择中文或符号")
 					if v.characters {
 						charToggle.Background(brand.Soft(c)).TextColor(brand.Ink(c)).Border(1, t.Accent)
+					} else {
+						brand.GlassButton(c, charToggle)
 					}
 					if charToggle.Changed() {
 						v.sweep = ocrSweep{}

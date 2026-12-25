@@ -157,3 +157,24 @@ func TestGlassDockPinAndCloseButtonsDoNotPanic(t *testing.T) {
 		t.Fatal("closing from glass dock did not close headless editor")
 	}
 }
+
+func TestPinnedImageDragSurfaceDoesNotBlockFocusOrHover(t *testing.T) {
+	a, _ := textApp()
+	defer a.release()
+	a.pinned, a.selected = true, ""
+	tt := ui.NewTester(a.view, 500, 300)
+	// Clicking the pinned image focuses the outer focusable container while
+	// leaving the drag surface free of Focusable so MyGo starts window drag.
+	tt.ClickAt(250, 120)
+	if !tt.Focused("钉住的图片") {
+		t.Fatal("clicking pinned image did not focus pinned container")
+	}
+	if r, ok := tt.Find("钉图操作"); !ok || r.W <= 0 {
+		t.Fatal("hovering/clicking pinned image did not show pin capsule")
+	}
+	// Right-click still reaches the outer context menu through the drag surface.
+	tt.RightClickAt(250, 120)
+	if len(tt.Menu()) == 0 {
+		t.Fatal("right-clicking pinned drag surface did not open context menu")
+	}
+}

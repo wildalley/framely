@@ -131,7 +131,7 @@ func (a *App) syncExternalDock() {
 	if a.dockWin == nil {
 		area := a.workArea()
 		maxW := max(minWidth+44, area.Width-24)
-		dockW := min(840, maxW)
+		dockW := min(1060, maxW)
 		dock := mygo.NewFlyout(mygo.FlyoutOptions{
 			Parent:     a.win,
 			Anchor:     anchor,

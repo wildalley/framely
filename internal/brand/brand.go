@@ -106,14 +106,17 @@ func WindowVibrancy() mygo.Vibrancy {
 // backdrop blur + smoked dark gradient + 1px specular top catch-light),
 // avoiding the milky mid-gray lift of macOS dark regular glass.
 type adaptiveGlass struct {
-	clarity     float32
-	lightTint   ui.Color
-	flatLight   bool
-	blur        float32
-	topAlpha    float32
-	bottomAlpha float32
-	borderAlpha float32
-	rimAlpha    float32
+	clarity       float32
+	lightTint     ui.Color
+	lightTop      ui.Color
+	lightBottom   ui.Color
+	lightRimAlpha float32
+	flatLight     bool
+	blur          float32
+	topAlpha      float32
+	bottomAlpha   float32
+	borderAlpha   float32
+	rimAlpha      float32
 }
 
 func (m adaptiveGlass) PaintMaterial(p *ui.Painter, box ui.Rect, radii [4]float32) {
@@ -131,7 +134,25 @@ func (m adaptiveGlass) PaintMaterial(p *ui.Painter, box ui.Rect, radii [4]float3
 			if m.blur > 0 {
 				glass.Blur{Radius: m.blur}.PaintMaterial(p, box, radii)
 			}
-			p.FillRadii(box, radii, ui.RGBA(252, 253, 255, .74))
+			if m.lightTop.A > 0 && m.lightBottom.A > 0 {
+				p.FillGradient(box, ui.LinearGradient{
+					From:  m.lightTop,
+					To:    m.lightBottom,
+					Angle: 180,
+				}, rad)
+			} else {
+				fill := m.lightTint
+				if fill.A == 0 {
+					fill = ui.RGBA(252, 253, 255, .78)
+				}
+				p.FillRadii(box, radii, fill)
+			}
+			if m.lightRimAlpha > 0 && box.W > rad*2+8 {
+				inset := max(float32(4), rad*0.65)
+				p.Clip(box, rad, func() {
+					p.Line(box.X+inset, box.Y+0.75, box.X+box.W-inset, box.Y+0.75, 1, ui.RGBA(255, 255, 255, m.lightRimAlpha))
+				})
+			}
 			return
 		}
 		glass.Glass{Style: glass.Regular, Clarity: m.clarity, Tint: m.lightTint}.PaintMaterial(p, box, radii)
@@ -196,8 +217,9 @@ func ApplyGlass(e ui.Element, clarity float32, fallbackBg, fallbackBorder ui.Col
 
 // ApplyFloatingGlass styles a standalone transparent floating window (such as
 // the recording control bar, countdown badge or long-screenshot console).
-// Light mode uses tinted Liquid Glass to keep transparent buffers luminous;
-// dark mode uses deep obsidian smoked glass with crisp specular highlights.
+// Light mode uses a luminous frosted white gradient with a subtle top specular
+// highlight so transparent buffers never pick up a muddy gray cast; dark mode
+// uses deep obsidian smoked glass with crisp specular highlights.
 func ApplyFloatingGlass(c *ui.Context, e ui.Element, clarity float32, fallbackBg, fallbackBorder ui.Color) ui.Element {
 	if Glass() {
 		if c.Theme().Dark {
@@ -211,9 +233,12 @@ func ApplyFloatingGlass(c *ui.Context, e ui.Element, clarity float32, fallbackBg
 			}).Border(0, ui.Transparent)
 		}
 		return e.Material(adaptiveGlass{
-			clarity:   clarity,
-			lightTint: ui.RGBA(255, 255, 255, .80),
-		}).Border(1, GlassWellBorder(c))
+			flatLight:     true,
+			lightTop:      ui.RGBA(255, 255, 255, .95),
+			lightBottom:   ui.RGBA(246, 248, 252, .91),
+			lightRimAlpha: .90,
+			blur:          0,
+		}).Border(1, ui.RGBA(15, 23, 42, .11))
 	}
 	return e.Background(fallbackBg).Border(1, fallbackBorder)
 }
@@ -223,6 +248,30 @@ func ApplyFloatingGlass(c *ui.Context, e ui.Element, clarity float32, fallbackBg
 // material as floating toolbars so every window shares one cohesive glass look.
 func ApplyGlassCard(c *ui.Context, e ui.Element, fallbackBg, fallbackBorder ui.Color) ui.Element {
 	if Glass() {
+		if c.Vibrancy() {
+			// Under OS window vibrancy (Windows 11 / macOS) the window root
+			// framebuffer is transparent (0,0,0,0) because DWM/AppKit paints
+			// vibrancy behind the swapchain. Running shader glass.Glass over
+			// transparent black without a light fill produces dark muddy gray
+			// cards; use a luminous translucent white card surface instead.
+			if !c.Theme().Dark {
+				e.Shadow(0, 2, 10, 0, ui.RGBA(15, 23, 42, .05))
+				return e.Material(adaptiveGlass{
+					flatLight:     true,
+					lightTop:      ui.RGBA(255, 255, 255, .86),
+					lightBottom:   ui.RGBA(250, 251, 255, .79),
+					lightRimAlpha: .80,
+					blur:          0,
+				}).Border(1, GlassWellBorder(c))
+			}
+			return e.Material(adaptiveGlass{
+				blur:        0,
+				topAlpha:    .58,
+				bottomAlpha: .68,
+				borderAlpha: .13,
+				rimAlpha:    .20,
+			}).Border(0, ui.Transparent)
+		}
 		if !c.Theme().Dark {
 			e.Shadow(0, 4, 14, 0, ui.RGBA(15, 23, 42, .06))
 		}
@@ -499,6 +548,33 @@ func Selection(dark bool) ui.Color {
 	return activePalette(dark).selection
 }
 
+// OverlaySelection returns the primary stroke and outer contrast halo for
+// screen-selection frames drawn over the dimmed desktop capture. In Graphite
+// mode it switches to crisp high-contrast white+slate so selection edges stay
+// unmistakable against dark IDEs, terminals and the 42% dim veil.
+func OverlaySelection() (primary, halo ui.Color) {
+	if CurrentScheme() == SchemeGraphite {
+		return ui.Hex("#FFFFFF"), ui.RGBA(15, 23, 42, .72)
+	}
+	return ui.Hex("#3B82F6"), ui.RGBA(255, 255, 255, .78)
+}
+
+// Success is a calm emerald tone for completed saves, checks and tests.
+func Success(dark bool) ui.Color {
+	if dark {
+		return ui.Hex("#4ADE80")
+	}
+	return ui.Hex("#15803D")
+}
+
+// Warning is an amber tone for non-blocking cautions.
+func Warning(dark bool) ui.Color {
+	if dark {
+		return ui.Hex("#FBBF24")
+	}
+	return ui.Hex("#B45309")
+}
+
 // Stage is the neutral backdrop behind an image canvas so white and dark
 // screenshots both separate cleanly from the window chrome.
 func Stage(c *ui.Context) ui.Color {
@@ -520,6 +596,15 @@ func Apply(c *ui.Context) {
 	p := activePalette(t.Dark)
 	t.Background = p.bg
 	t.Surface = p.surface
+	if t.Dark {
+		t.Text = ui.Hex("#F3F5F9")
+		t.TextMuted = ui.Hex("#9CA3AF")
+		t.Danger = ui.Hex("#F87171")
+	} else {
+		t.Text = ui.Hex("#14171F")
+		t.TextMuted = ui.Hex("#525866")
+		t.Danger = ui.Hex("#DC2626")
+	}
 	if Glass() {
 		if t.Dark {
 			t.SurfaceHover = ui.RGBA(255, 255, 255, .10)

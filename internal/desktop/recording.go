@@ -32,7 +32,7 @@ func (v *settingsWindow) shortcutEntry(c *ui.Context, scroll, video bool) {
 	})
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 		field := ui.TextInput(c.Key("shortcut-value"), value).
-			Label(fieldLabel).Placeholder(defaultKey).Grow(1).MinWidth(0).
+			Label(fieldLabel).Placeholder(config.DisplayShortcut(defaultKey)).Grow(1).MinWidth(0).
 			Disabled(busy || v.recording)
 		if field.Changed() {
 			v.recordingScroll = scroll

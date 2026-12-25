@@ -165,11 +165,15 @@ func (v *ocrWindow) tableView(c *ui.Context) {
 			Tooltip("导出 Excel 时加粗冻结首行，Markdown 以首行作为表头")
 		if v.tableHeader {
 			headerToggle.Background(brand.Soft(c)).TextColor(brand.Ink(c)).Border(1, t.Accent)
+		} else {
+			brand.GlassButton(c, headerToggle)
 		}
 		numToggle := ui.Toggle(c.Key("table-num-toggle"), &v.tableNumbers, "识别数值").
 			Tooltip("导出 Excel 时自动将数字与百分比转为数值格式，前导零编码与长证件号保持文本")
 		if v.tableNumbers {
 			numToggle.Background(brand.Soft(c)).TextColor(brand.Ink(c)).Border(1, t.Accent)
+		} else {
+			brand.GlassButton(c, numToggle)
 		}
 		if v.tableDirty() {
 			if ui.Button(c.Key("table-reset"), "重置").Clicked() {
@@ -227,19 +231,30 @@ func (v *ocrWindow) tableView(c *ui.Context) {
 
 	tableFrame := ui.Box(c.Key("ocr-table-frame")).Grow(1).MinHeight(80).FillWidth().Radius(12).Clip()
 	brand.ApplyGlassCard(c, tableFrame, t.Surface, t.Border)
+	gridBorder := brand.GlassDivider(c)
+	headerBg := t.Background
+	gutterBg := t.Background
+	evenRowBg := t.Surface
+	oddRowBg := t.Background
+	if brand.Glass() {
+		headerBg = brand.GlassWell(c)
+		gutterBg = brand.GlassWell(c)
+		evenRowBg = ui.Transparent
+		oddRowBg = brand.GlassWell(c)
+	}
 	tableFrame.Children(func() {
 		ui.ScrollBoth(c.Key("ocr-table-scroll")).Fill().Children(func() {
 			ui.Column(c.Key("ocr-table-grid")).Width(totalW).Shrink(0).Children(func() {
 				// Column letters header (A, B, C...)
-				ui.Row(c.Key("table-col-headers")).Width(totalW).Height(28).Background(t.Background).
-					BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
+				ui.Row(c.Key("table-col-headers")).Width(totalW).Height(28).Background(headerBg).
+					BorderWidth(0, 0, 1, 0).BorderColor(gridBorder).Children(func() {
 					ui.Box(c).Width(gutterW).FillHeight().Justify(ui.Center).AlignItems(ui.Center).
-						BorderWidth(0, 1, 0, 0).BorderColor(t.Border).Children(func() {
+						BorderWidth(0, 1, 0, 0).BorderColor(gridBorder).Children(func() {
 						ui.Text(c, "#").FontSize(11).FontWeight(600).TextColor(t.TextMuted)
 					})
 					for col, w := range colW {
 						ui.Box(c).Width(w).FillHeight().Justify(ui.Center).AlignItems(ui.Center).
-							BorderWidth(0, 1, 0, 0).BorderColor(t.Border).Children(func() {
+							BorderWidth(0, 1, 0, 0).BorderColor(gridBorder).Children(func() {
 							ui.Text(c, ocr.ExcelColName(col)).FontSize(11).FontWeight(600).TextColor(t.TextMuted)
 						})
 					}
@@ -248,17 +263,17 @@ func (v *ocrWindow) tableView(c *ui.Context) {
 				// Data rows
 				for r, row := range v.table.Rows {
 					isHeader := v.tableHeader && r == 0
-					rowBg := t.Surface
+					rowBg := evenRowBg
 					if isHeader {
 						rowBg = brand.Soft(c)
 					} else if r%2 == 1 {
-						rowBg = t.Background
+						rowBg = oddRowBg
 					}
 					ui.Row(c.Key(fmt.Sprintf("tr-%d", r))).Width(totalW).MinHeight(34).Background(rowBg).
-						BorderWidth(0, 0, 1, 0).BorderColor(t.Border).AlignItems(ui.Stretch).Children(func() {
+						BorderWidth(0, 0, 1, 0).BorderColor(gridBorder).AlignItems(ui.Stretch).Children(func() {
 						// Row index gutter
-						ui.Box(c).Width(gutterW).Justify(ui.Center).AlignItems(ui.Center).Background(t.Background).
-							BorderWidth(0, 1, 0, 0).BorderColor(t.Border).Children(func() {
+						ui.Box(c).Width(gutterW).Justify(ui.Center).AlignItems(ui.Center).Background(gutterBg).
+							BorderWidth(0, 1, 0, 0).BorderColor(gridBorder).Children(func() {
 							ui.Text(c, fmt.Sprintf("%d", r+1)).FontSize(11).TextColor(t.TextMuted)
 						})
 
@@ -280,7 +295,7 @@ func (v *ocrWindow) tableView(c *ui.Context) {
 							if selected {
 								cellEl.Background(brand.Soft(c)).Border(2, t.Accent)
 							} else {
-								cellEl.BorderWidth(0, 1, 0, 0).BorderColor(t.Border)
+								cellEl.BorderWidth(0, 1, 0, 0).BorderColor(gridBorder)
 							}
 							cellEl.Children(func() {
 								txt := ui.Text(c, cell.Text).FontSize(12).MaxLines(3).FillWidth()

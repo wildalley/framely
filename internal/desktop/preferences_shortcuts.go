@@ -89,10 +89,14 @@ func (v *settingsWindow) shortcutsTab(c *ui.Context) {
 	})
 	settingCard(c, func() {
 		ui.Text(c, "选区操作").FontWeight(600)
+		sizeMod := "Ctrl"
+		if runtime.GOOS == "darwin" {
+			sizeMod = "Cmd"
+		}
 		keyRow(c, "单击 / 滚轮 / Tab", "选中吸附区域 / 切换嵌套层级")
 		keyRow(c, "按住 Alt", "临时关闭自动吸附与边缘磁吸")
 		keyRow(c, "拖动 / 空格", "框选 / 整体移动选区")
-		keyRow(c, "方向键 / Ctrl+方向键", "微调位置 / 宽高（加 Shift 为 10px）")
+		keyRow(c, "方向键 / "+sizeMod+"+方向键", "微调位置 / 宽高（加 Shift 为 10px）")
 		keyRow(c, "Enter / Esc", "确认复制 / 取消")
 	})
 }

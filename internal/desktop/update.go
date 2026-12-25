@@ -244,16 +244,19 @@ func (v *settingsWindow) updateCard(c *ui.Context) {
 			if ui.Switch(c.Key("auto-update-check"), &autoCheck).Label("启动时自动检查 GitHub 新版本").Disabled(v.saving).Changed() {
 				v.draft.DisableAutoUpdateCheck = !autoCheck
 			}
-			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-				ui.Text(c, "启动时自动检查 GitHub 新版本").FontWeight(500)
-				ui.Text(c, "非强制更新：仅在有新版时温和提示，不会自动安装或打断截图。").FontSize(11).TextColor(t.TextMuted)
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Text(c, "启动时自动检查 GitHub 新版本").FontWeight(600)
+				ui.Text(c, "非强制更新：仅在有新版时温和提示，不会自动安装或打断截图。").FontSize(12).TextColor(t.TextMuted)
 			})
 		})
 
 		u := &s.update
 		if u.status != "" {
 			color := t.TextMuted
-			if u.available {
+			switch {
+			case strings.Contains(u.status, "校验"), strings.Contains(u.status, "最新版本"):
+				color = brand.Success(t.Dark)
+			case u.available:
 				color = brand.Ink(c)
 			}
 			ui.Text(c, u.status).FontSize(12).TextColor(color)
@@ -263,7 +266,7 @@ func (v *settingsWindow) updateCard(c *ui.Context) {
 		}
 		if u.available && u.release != nil {
 			if summary := updater.SummaryLines(u.release.Body, 4); summary != "" {
-				ui.Text(c, summary).FontSize(11).TextColor(t.TextMuted).MaxLines(4)
+				ui.Text(c, summary).FontSize(12).TextColor(t.TextMuted).MaxLines(4)
 			}
 		}
 		if u.downloading {

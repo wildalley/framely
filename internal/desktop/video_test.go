@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/wildalley/framely/internal/brand"
 	"github.com/wildalley/framely/internal/capture"
 	"github.com/wildalley/framely/internal/config"
 	"github.com/wildalley/framely/internal/recording"
@@ -347,4 +348,22 @@ func TestRecordRegionFrameKeepsInteriorTransparent(t *testing.T) {
 		}
 	}
 	saveShortcutPreview(t, tt, "record-region-frame")
+}
+
+func TestGlassCountdownBadgeIsNotClippedAtRightOrBottom(t *testing.T) {
+	defer brand.SetGlass(false)
+	brand.SetGlass(true)
+
+	v := newVideoWindow(&application{ctx: context.Background()}, context.Background(), func() {})
+	v.countdownLeft = 3
+	size := int(countdownBadgeSize)
+	tt := ui.NewTester(v.countdownView, size, size)
+	img := tt.Image()
+	// Outer 2px border around all four sides must remain transparent (the circle
+	// sits inside a 4px inset padding rather than overflowing right/bottom).
+	for _, pt := range [][2]int{{size / 2, 1}, {size / 2, size - 2}, {1, size / 2}, {size - 2, size / 2}} {
+		if got := img.RGBAAt(pt[0], pt[1]); got.A != 0 {
+			t.Fatalf("countdown badge clipped at edge (%d,%d): %+v", pt[0], pt[1], got)
+		}
+	}
 }

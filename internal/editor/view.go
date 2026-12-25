@@ -5,6 +5,7 @@ import (
 	"math"
 	"runtime"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/wildalley/framely/internal/brand"
 	"github.com/wildalley/framely/internal/doc"
@@ -76,6 +77,8 @@ func ShortcutRows() [][2]string {
 		[2]string{mod + "+滚轮 / 触控板捏合", "缩放"},
 		[2]string{mod + "+D", "复制所选标注"},
 		[2]string{"Delete / Backspace", "删除所选标注"},
+		[2]string{"Alt+左键拖动", "任意工具下移动图片窗口"},
+		[2]string{"钉图 拖动 / 滚轮 / 双击", "移动窗口 / 缩放 / 返回编辑"},
 		[2]string{"钉图 " + mod + "/Alt+滚轮", "调节钉图不透明度"},
 		[2]string{mod + "+W", "关闭并销毁图片"},
 		[2]string{"Esc", "关闭样式 → 取消选择 → 关闭图片"},
@@ -425,16 +428,29 @@ func iconButton(c *ui.Context, key string, svg *ui.SVG, label string, disabled b
 }
 
 func iconButtonTip(c *ui.Context, key string, svg *ui.SVG, label, tip string, disabled bool) ui.Element {
+	return iconStateButtonTip(c, key, svg, label, tip, false, disabled)
+}
+
+// iconStateButton renders an action button that shows an active highlight when
+// on is true, without turning into a checkbox item if it overflows a Toolbar
+// menu (which would force a blank checkmark gutter in Windows native menus).
+func iconStateButton(c *ui.Context, key string, svg *ui.SVG, label string, active, disabled bool) ui.Element {
+	return iconStateButtonTip(c, key, svg, label, label, active, disabled)
+}
+
+func iconStateButtonTip(c *ui.Context, key string, svg *ui.SVG, label, tip string, active, disabled bool) ui.Element {
 	b := ui.Button(c.Key(key), "").Size(32, 32).Padding(0).Radius(8).Center().Shrink(0).
 		Label(label).Tooltip(tip).Disabled(disabled).
 		Border(0, ui.Transparent)
 	bg := ui.Transparent
-	if !disabled {
-		if b.Pressed() {
-			bg = c.Theme().SurfacePressed
-		} else if b.Hovered() {
-			bg = c.Theme().SurfaceHover
-		}
+	switch {
+	case active && !disabled:
+		bg = brand.Soft(c)
+		b.TextColor(brand.Ink(c)).Border(1, brand.Ink(c).Alpha(.16))
+	case !disabled && b.Pressed():
+		bg = c.Theme().SurfacePressed
+	case !disabled && b.Hovered():
+		bg = c.Theme().SurfaceHover
 	}
 	b.Background(bg)
 	return b.Children(func() { ui.Icon(c, svg).Size(17, 17).Shrink(0) })
@@ -502,11 +518,72 @@ func toolbarDivider(c *ui.Context, key string) {
 	ui.Box(c.Key(key)).Width(1).Height(18).Margin(0, 3).Background(brand.GlassDivider(c)).Shrink(0)
 }
 
+// dockDragHandle places a slim 6-dot grip at the start of the external glass
+// toolbar on Windows and macOS so the editor window remains draggable even
+// while a drawing tool or crop mode owns canvas pointer events.
+func (a *App) dockDragHandle(c *ui.Context) {
+	cursor := ui.CursorGrab
+	if a.dockDragging {
+		cursor = ui.CursorGrabbing
+	}
+	grip := ui.Box(c.Key("dock-drag")).Size(16, 32).Radius(6).Shrink(0).
+		Cursor(cursor).Label("拖动移动窗口").Tooltip("拖动移动图片窗口")
+	if a.dockDragging {
+		grip.Background(c.Theme().SurfacePressed)
+	} else if grip.Hovered() {
+		grip.Background(c.Theme().SurfaceHover)
+	}
+	grip.HandleInput(func(ev ui.InputEvent) bool {
+		if a.closed || a.win == nil {
+			return false
+		}
+		switch ev.Kind {
+		case ui.InputPointerDown:
+			if ev.Button != 0 {
+				return false
+			}
+			a.dockDragging = true
+			a.dockDragStart = mygo.Screen.CursorScreenPoint()
+			a.dockDragOrigX, a.dockDragOrigY = a.win.Position()
+			return true
+		case ui.InputPointerMove:
+			if !a.dockDragging {
+				return false
+			}
+			cur := mygo.Screen.CursorScreenPoint()
+			a.win.SetPosition(a.dockDragOrigX+cur.X-a.dockDragStart.X, a.dockDragOrigY+cur.Y-a.dockDragStart.Y)
+			return true
+		case ui.InputPointerUp:
+			if !a.dockDragging {
+				return false
+			}
+			if ev.Canceled {
+				a.win.SetPosition(a.dockDragOrigX, a.dockDragOrigY)
+			}
+			a.dockDragging = false
+			return true
+		}
+		return false
+	})
+	grip.Draw(func(p *ui.Painter, r ui.Rect) {
+		dot := p.Theme().TextMuted.Alpha(.65)
+		cx, cy := r.X+r.W/2, r.Y+r.H/2
+		for _, dx := range []float32{-2.5, 2.5} {
+			for _, dy := range []float32{-5, 0, 5} {
+				p.FillPath((&ui.Path{}).Circle(cx+dx, cy+dy, 1.15), dot)
+			}
+		}
+	})
+}
+
 func (a *App) bottomBar(c *ui.Context, width float32) ui.Element {
 	var styleAnchor ui.Element
 	t := c.Theme()
 	glassOn := brand.Glass()
 	buildContent := func() {
+		if a.usesExternalDock() && runtime.GOOS != "linux" {
+			a.dockDragHandle(c)
+		}
 		// Annotation tool strip on the left; in Glass mode icons sit directly
 		// on the glass surface without a nested box, matching the selection bar.
 		toolsRow := ui.Row(c.Key("tools")).Role(ui.RoleToolbar).FocusGroup(ui.Horizontal).Label("标注工具").
@@ -517,7 +594,13 @@ func (a *App) bottomBar(c *ui.Context, width float32) ui.Element {
 			toolsRow.Gap(1).Padding(2).Radius(9).Background(t.Surface).Border(1, t.Border.Alpha(.75))
 		}
 		toolsRow.Children(func() {
-			for _, it := range toolItems {
+			showGroups := width >= 820
+			for i, it := range toolItems {
+				// Subtle micro-group hairlines separate: Select | Shapes | Freehand | Text/Step/Mosaic.
+				if showGroups && (i == 1 || i == 4 || i == 7) {
+					ui.Box(c.Key("tool-sep-"+string(it.tool))).Width(1).Height(14).Margin(0, 2).
+						Background(brand.GlassDivider(c).Alpha(.65)).Shrink(0)
+				}
 				on := a.tool == it.tool
 				disabled := it.tool == doc.ToolMosaic && !a.canMosaic()
 				if iconToggle(c, "tool-"+string(it.tool), it.icon, it.label+" ("+it.char+")", &on, disabled).Changed() {
@@ -555,12 +638,11 @@ func (a *App) bottomBar(c *ui.Context, width float32) ui.Element {
 			if iconButton(c, "redo", iconRedo, "重做 ("+commandKey()+"+Shift+Z)", a.busy || !a.history.CanRedo()).Clicked() {
 				a.redo()
 			}
-			cropping := a.cropping
-			if iconToggle(c, "crop", iconCrop, "裁剪图片 (C)", &cropping, a.busy || a.pixels == nil).Changed() {
-				if cropping {
-					a.startCrop()
-				} else {
+			if iconStateButton(c, "crop", iconCrop, "裁剪图片 (C)", a.cropping, a.busy || a.pixels == nil).Clicked() {
+				if a.cropping {
 					a.cancelCrop()
+				} else {
+					a.startCrop()
 				}
 			}
 
@@ -586,11 +668,10 @@ func (a *App) bottomBar(c *ui.Context, width float32) ui.Element {
 			toolbarDivider(c, "div-history")
 
 			ocrLabel := "识别文字"
-			ocrOn := a.ocrRunning
 			if a.ocrRunning {
 				ocrLabel = "取消文字识别"
 			}
-			if iconToggleTip(c, "ocr", iconOCR, ocrLabel, "识别当前图片中的文字 ("+commandKey()+"+Shift+O)；右键画布可框选识别", &ocrOn, a.OnOCRResult == nil || a.busy).Changed() {
+			if iconStateButtonTip(c, "ocr", iconOCR, ocrLabel, "识别当前图片中的文字 ("+commandKey()+"+Shift+O)；右键画布可框选识别", a.ocrRunning, a.OnOCRResult == nil || a.busy).Clicked() {
 				if a.ocrRunning {
 					if a.ocrCancel != nil {
 						a.ocrCancel()
@@ -600,8 +681,7 @@ func (a *App) bottomBar(c *ui.Context, width float32) ui.Element {
 				}
 			}
 
-			pinned := a.pinned
-			if iconToggleTip(c, "pin", iconPin, "钉在屏幕上", "钉在屏幕上：只留图片，置于最前", &pinned, false).Changed() {
+			if iconButtonTip(c, "pin", iconPin, "钉在屏幕上", "钉在屏幕上：只留图片，置于最前", false).Clicked() {
 				a.deferUI(a.TogglePin)
 			}
 
@@ -697,12 +777,20 @@ func (a *App) zoomMenu(m *ui.Menu) {
 		a.zoomOut()
 	}
 	m.Separator()
-	if m.Item("适应屏幕").Radio(!a.userZoomed).Chosen() {
+	fitItem := m.Item("适应屏幕")
+	if !a.userZoomed {
+		fitItem = fitItem.Radio(true)
+	}
+	if fitItem.Chosen() {
 		a.zoomToScreen()
 	}
 	for _, pct := range []int{50, 100, 150, 200} {
 		v := float64(pct) / 100
-		if m.Item(fmt.Sprintf("%d%%", pct)).Radio(a.userZoomed && math.Abs(a.displayZoom-v) < 0.015).Chosen() {
+		item := m.Item(fmt.Sprintf("%d%%", pct))
+		if a.userZoomed && math.Abs(a.displayZoom-v) < 0.015 {
+			item = item.Radio(true)
+		}
+		if item.Chosen() {
 			a.setZoom(v)
 		}
 	}
@@ -778,7 +866,11 @@ func (a *App) contextMenu(m *ui.Menu) {
 	if m.Item("保存图片").Disabled(a.busy).Chosen() {
 		a.Export()
 	}
-	if m.Item("钉在屏幕上").Checked(a.pinned).Chosen() {
+	pinItem := m.Item("钉在屏幕上")
+	if a.pinned {
+		pinItem = pinItem.Checked(true)
+	}
+	if pinItem.Chosen() {
 		a.deferUI(a.TogglePin)
 	}
 	if !a.pinned && m.Item("裁剪图片").Disabled(a.busy || a.pixels == nil).Chosen() {
@@ -788,7 +880,11 @@ func (a *App) contextMenu(m *ui.Menu) {
 		m.Submenu(fmt.Sprintf("不透明度（%d%%）", int(math.Round(a.pinOpacity*100))), func(m *ui.Menu) {
 			for _, pct := range []int{100, 85, 70, 50, 30} {
 				v := float64(pct) / 100
-				if m.Item(fmt.Sprintf("%d%%", pct)).Radio(math.Abs(a.pinOpacity-v) < 0.03).Chosen() {
+				item := m.Item(fmt.Sprintf("%d%%", pct))
+				if math.Abs(a.pinOpacity-v) < 0.03 {
+					item = item.Radio(true)
+				}
+				if item.Chosen() {
 					a.SetPinOpacity(v)
 				}
 			}

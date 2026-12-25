@@ -33,7 +33,7 @@ const (
 	minHeight      = 360
 	glassMinWidth  = 120
 	glassMinHeight = 80
-	styleWidth     = 280
+	styleWidth     = 300
 	styleHeight    = 330
 )
 
@@ -45,6 +45,10 @@ type App struct {
 	win             *mygo.Window
 	dockWin         *mygo.Window
 	dockPassThrough bool
+	dockDragging    bool
+	dockDragStart   mygo.Point
+	dockDragOrigX   int
+	dockDragOrigY   int
 	ctx             context.Context
 	cancel          context.CancelFunc
 	closed          bool
@@ -260,6 +264,7 @@ func (a *App) release() {
 	a.closed = true
 	a.cancel()
 	a.dockPassThrough = false
+	a.dockDragging = false
 	a.closeExternalDock()
 	a.ocrRunning, a.ocrCancel = false, nil
 	a.OnOCRResult = nil

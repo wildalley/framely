@@ -145,17 +145,25 @@ func keycap(c *ui.Context, key shortcutKey) {
 	t := c.Theme()
 	bg := t.Background
 	border := t.Border
+	shadow := t.Text.Alpha(.14)
 	if brand.Glass() {
-		bg = brand.GlassWell(c)
-		border = brand.GlassWellBorder(c)
+		if t.Dark {
+			bg = ui.RGBA(255, 255, 255, .09)
+			border = ui.RGBA(255, 255, 255, .14)
+			shadow = ui.RGBA(0, 0, 0, .35)
+		} else {
+			bg = ui.Hex("#F1F4F9")
+			border = ui.RGBA(15, 23, 42, .13)
+			shadow = ui.RGBA(15, 23, 42, .12)
+		}
 	} else if t.Dark {
 		bg = t.SurfaceHover
 	}
 	ui.Text(c, key.text).Label(key.name).Tooltip(key.name).
-		Font("monospace").FontSize(12).FontWeight(500).TextColor(t.Text).
-		MinWidth(26).MinHeight(24).Padding(3, 7).TextAlign(ui.Center).
-		Radius(5).Background(bg).
-		Border(1, border).Shadow(0, 1, 0, 0, t.Text.Alpha(.14)).Shrink(0)
+		Font("monospace").FontSize(12).FontWeight(600).TextColor(t.Text).
+		MinWidth(26).MinHeight(24).Padding(3, 8).TextAlign(ui.Center).
+		Radius(6).Background(bg).
+		Border(1, border).Shadow(0, 1.5, 0, 0, shadow).Shrink(0)
 }
 
 func shortcutCaps(c *ui.Context, description string) {

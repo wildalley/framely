@@ -93,7 +93,10 @@ func selectRegion(ctx context.Context, img *image.RGBA, title string, quick bool
 		display := mygo.Screen.DisplayNearestPoint(mygo.Screen.CursorScreenPoint())
 		w, h := min(1100, max(480, img.Rect.Dx())), min(800, max(320, img.Rect.Dy()+100))
 		w, h = min(w, max(320, display.WorkArea.Width-40)), min(h, max(240, display.WorkArea.Height-60))
-		p.win = mygo.NewWindow(mygo.WindowOptions{Title: title, Width: w, Height: h, MinWidth: 320, MinHeight: 240, UseContentSize: true, Content: ui.View(p.view)})
+		p.win = mygo.NewWindow(mygo.WindowOptions{
+			Title: title, Width: w, Height: h, MinWidth: 320, MinHeight: 240,
+			UseContentSize: true, Vibrancy: brand.WindowVibrancy(), Content: ui.View(p.view),
+		})
 		p.win.OnClose(func(*mygo.CloseEvent) { p.finish(image.Rectangle{}) })
 		p.win.OnClosed(func() { p.finish(image.Rectangle{}) })
 	})
@@ -244,14 +247,19 @@ func (p *imagePicker) view(c *ui.Context) {
 		})
 		hint := "拖动框选；框内移动，边缘缩放。方向键移动，Shift+方向键调大小，Enter 确认。"
 		if p.quick {
-			hint = "避开滚动条和动画；框选至少 80 × 160 像素，松开立即开始。Esc 取消。"
+			if p.minimum.Y >= 160 {
+				hint = fmt.Sprintf("避开滚动条和动画；框选至少 %d × %d 像素，松开立即开始。Esc 取消。", p.minimum.X, p.minimum.Y)
+			} else {
+				hint = fmt.Sprintf("框选至少 %d × %d 像素，松开立即开始。Esc 取消。", p.minimum.X, p.minimum.Y)
+			}
 		}
 		ui.Text(c, hint).FontSize(12).TextColor(c.Theme().TextMuted)
 		cursor := p.cursor
 		if cursor == ui.CursorDefault {
 			cursor = ui.CursorCrosshair
 		}
-		box := ui.Box(c.Key("image-region")).Label("图片选区").Grow(1).MinHeight(80).FillWidth().Radius(8).Background(c.Theme().Surface).Border(1, c.Theme().Border).Clip().Cursor(cursor)
+		box := ui.Box(c.Key("image-region")).Label("图片选区").Grow(1).MinHeight(80).FillWidth().Radius(8).Clip().Cursor(cursor)
+		brand.ApplyGlassCard(c, box, c.Theme().Surface, c.Theme().Border)
 		box.HandleInput(func(ev ui.InputEvent) bool {
 			switch ev.Kind {
 			case ui.InputPointerDown:

@@ -111,11 +111,14 @@ func (s *application) captureWithActivation(token string, mode captureMode) {
 	}
 	s.captureBusy = true
 	s.refreshTray()
-	// Keep ScreenPin's own windows out of a fresh screenshot. These windows
-	// are restored after selection; a user-closed image is never restored.
+	// Keep ScreenPin's own windows out of a fresh screenshot. Hide in reverse
+	// creation order so child flyouts unmap before their parent windows, then
+	// restore parents first so attached glass docks anchor cleanly.
 	focused := mygo.FocusedWindow()
+	wins := mygo.Windows()
 	var hidden []*mygo.Window
-	for _, win := range mygo.Windows() {
+	for i := len(wins) - 1; i >= 0; i-- {
+		win := wins[i]
 		if win.IsVisible() {
 			hidden = append(hidden, win)
 			win.Hide()
@@ -214,10 +217,14 @@ func (s *application) captureWithActivation(token string, mode captureMode) {
 		}
 		return picture.WithScreenSelection(selection).WithPick(choice), choice.Target, remaining, err
 	}, func() {
-		for _, win := range hidden {
+		for i := len(hidden) - 1; i >= 0; i-- {
+			win := hidden[i]
 			if !win.IsDestroyed() {
 				win.ShowInactive()
 			}
+		}
+		for _, img := range s.images {
+			img.SyncAppearance()
 		}
 		if focused != nil && !focused.IsDestroyed() {
 			focused.Focus()

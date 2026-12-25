@@ -59,7 +59,8 @@ func (s *pick) canvas(c *ui.Context, v *pickView, sel doc.Rect, shown bool, w, h
 				p.Fill(ui.Rect{X: r.X, Y: y + sh, W: r.W, H: r.Y + r.H - y - sh}, pickDim, 0)
 				p.Fill(ui.Rect{X: r.X, Y: y, W: x - r.X, H: sh}, pickDim, 0)
 				p.Fill(ui.Rect{X: x + sw, Y: y, W: r.X + r.W - x - sw, H: sh}, pickDim, 0)
-				selColor := brand.Selection(false)
+				selColor, selHalo := brand.OverlaySelection()
+				p.Stroke(ui.Rect{X: x - 1, Y: y - 1, W: sw + 2, H: sh + 2}, selHalo, 0, 1)
 				p.Stroke(ui.Rect{X: x, Y: y, W: sw, H: sh}, selColor, 0, 2)
 				if px, err := regionToCrop(snapRect, float64(r.W), float64(r.H), crop); err == nil {
 					text := fmt.Sprintf("%d × %d", px.Dx(), px.Dy())
@@ -102,13 +103,18 @@ func (s *pick) canvas(c *ui.Context, v *pickView, sel doc.Rect, shown bool, w, h
 			p.Fill(ui.Rect{X: r.X, Y: y + sh, W: r.W, H: r.Y + r.H - y - sh}, pickDim, 0)
 			p.Fill(ui.Rect{X: r.X, Y: y, W: x - r.X, H: sh}, pickDim, 0)
 			p.Fill(ui.Rect{X: x + sw, Y: y, W: r.X + r.W - x - sw, H: sh}, pickDim, 0)
-			selColor := brand.Selection(false)
+			selColor, selHalo := brand.OverlaySelection()
+			p.Stroke(ui.Rect{X: x - 1, Y: y - 1, W: sw + 2, H: sh + 2}, selHalo, 0, 1)
 			p.Stroke(ui.Rect{X: x, Y: y, W: sw, H: sh}, selColor, 0, 1.5)
 			if adjusting {
+				handleStroke := selColor
+				if brand.CurrentScheme() == brand.SchemeGraphite {
+					handleStroke = ui.Hex("#18181B")
+				}
 				for _, hp := range pickHandles(sel) {
 					hr := ui.Rect{X: r.X + float32(hp.X) - pickHandle, Y: r.Y + float32(hp.Y) - pickHandle, W: 2 * pickHandle, H: 2 * pickHandle}
 					p.Fill(hr, pickWhite, 2)
-					p.Stroke(hr, selColor, 2, 1.5)
+					p.Stroke(hr, handleStroke, 2, 1.5)
 				}
 			}
 			if px, err := regionToCrop(sel, float64(r.W), float64(r.H), crop); err == nil {

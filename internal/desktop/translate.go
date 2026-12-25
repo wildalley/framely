@@ -315,7 +315,14 @@ func (v *settingsWindow) translateSettings(c *ui.Context) {
 			if ui.Button(c.Key("translate-test"), label).Disabled(v.trTesting || v.saving).Clicked() {
 				v.testTranslation()
 			}
-			ui.Text(c, v.trResult).FontSize(12).TextColor(t.TextMuted).MaxLines(3).Grow(1).MinWidth(0).Selectable()
+			resColor := t.TextMuted
+			switch {
+			case strings.HasPrefix(v.trResult, "可用："):
+				resColor = brand.Success(t.Dark)
+			case strings.HasPrefix(v.trResult, "失败："):
+				resColor = t.Danger
+			}
+			ui.Text(c, v.trResult).FontSize(12).TextColor(resColor).MaxLines(3).Grow(1).MinWidth(0).Selectable()
 		})
 	})
 }

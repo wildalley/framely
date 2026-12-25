@@ -73,12 +73,14 @@ func (v *videoWindow) countdownView(c *ui.Context) {
 	}
 	accent := brand.Signal
 	if brand.Glass() {
-		badge := ui.Column(c.Key("record-countdown")).Fill().Margin(4).Radius((countdownBadgeSize - 8) / 2).
-			Justify(ui.Center).AlignItems(ui.Center).Gap(2)
-		brand.ApplyFloatingGlass(c, badge, 0.10, ui.RGBA(18, 20, 24, 0.88), accent)
-		badge.Border(2.5, accent).Children(func() {
-			ui.Textf(c, "%d", left).FontSize(50).FontWeight(700).FontFeatures("tnum")
-			ui.Text(c, "即将开始").FontSize(12).FontWeight(500).TextColor(c.Theme().TextMuted)
+		ui.Box(c).Fill().Padding(4).Children(func() {
+			badge := ui.Column(c.Key("record-countdown")).Fill().Radius((countdownBadgeSize - 8) / 2).
+				Justify(ui.Center).AlignItems(ui.Center).Gap(2)
+			brand.ApplyFloatingGlass(c, badge, 0.10, ui.RGBA(18, 20, 24, 0.88), accent)
+			badge.Border(2.5, accent).Children(func() {
+				ui.Textf(c, "%d", left).FontSize(50).FontWeight(700).FontFeatures("tnum")
+				ui.Text(c, "即将开始").FontSize(12).FontWeight(500).TextColor(c.Theme().TextMuted)
+			})
 		})
 		return
 	}

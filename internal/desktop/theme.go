@@ -33,8 +33,8 @@ func brandMark(c *ui.Context, size float32) {
 func panelHeader(c *ui.Context, title, subtitle string, trailing func()) {
 	ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 		brandMark(c, 28)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-			ui.Text(c, title).FontSize(16).FontWeight(650).MaxLines(1)
+		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+			ui.Text(c, title).FontSize(16).FontWeight(700).MaxLines(1)
 			if subtitle != "" {
 				ui.Text(c, subtitle).FontSize(12).TextColor(c.Theme().TextMuted).MaxLines(1)
 			}
@@ -57,7 +57,7 @@ func settingCard(c *ui.Context, children func()) {
 // sectionHeading renders a crisp section title and optional description.
 func sectionHeading(c *ui.Context, title, desc string) {
 	ui.Column(c).Gap(2).Children(func() {
-		ui.Text(c, title).FontSize(15).FontWeight(650)
+		ui.Text(c, title).FontSize(15).FontWeight(700)
 		if desc != "" {
 			ui.Text(c, desc).FontSize(12).TextColor(c.Theme().TextMuted)
 		}

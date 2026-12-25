@@ -188,3 +188,24 @@ func TestGlassExternalDockTooltipsAreNotSquished(t *testing.T) {
 		})
 	}
 }
+
+func TestGlassExternalDockFitsAllPrimaryButtonsAtWideWidth(t *testing.T) {
+	defer brand.SetGlass(false)
+	brand.SetGlass(true)
+
+	a, _ := textApp()
+	defer a.release()
+	a.OnCapture = func() {}
+	a.OnScroll = func() {}
+	a.OnRecord = func() {}
+	a.OnSettings = func() {}
+	a.OnOCRResult = func(ocr.Result) {}
+
+	dockTT := ui.NewTester(a.glassDockView, 1060, glassDockMinHeight)
+	for _, label := range []string{"钉在屏幕上", "保存图片 (" + commandKey() + "+S)", "新截图", "长截图", "录屏", "设置与快捷键", "复制", "关闭图片"} {
+		if !visible(dockTT, label, 1060, glassDockMinHeight) {
+			r, ok := dockTT.Find(label)
+			t.Fatalf("expected %q to stay directly visible on 1060px glass dock (found=%v rect=%+v)", label, ok, r)
+		}
+	}
+}

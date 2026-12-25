@@ -105,6 +105,14 @@ func (v *settingsWindow) later(fn func()) {
 
 var settingsNavItems = []string{"快捷键", "常规", "录屏", "权限与长截图", "翻译"}
 
+var settingsNavIcons = []*ui.SVG{
+	ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2.5"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M8 13h.01M12 13h.01M16 13h.01M7 16h10"/></svg>`)),
+	ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="9" cy="7" r="2.2" fill="currentColor" stroke="none"/><circle cx="15" cy="17" r="2.2" fill="currentColor" stroke="none"/></svg>`)),
+	ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="13.5" height="12" rx="2.5"/><path d="m16 10 5.5-3v10L16 14z"/></svg>`)),
+	ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 6v6c0 4.5 3 7.8 7 9 4-1.2 7-4.5 7-9V6l-7-3z"/><path d="m9.2 12.2 2 2 3.8-4.2"/></svg>`)),
+	ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h9M8.5 4v2m3 0c-.6 3.5-2.6 6.4-6 8.3M6.5 9.2c1.2 1.8 2.8 3.3 4.8 4.4"/><path d="m13 20 3.5-9 3.5 9m-5.8-2.6h4.6"/></svg>`)),
+}
+
 func (v *settingsWindow) setThemePreview(theme string) {
 	theme = config.NormalizeTheme(theme)
 	v.draft.Theme = theme
@@ -160,7 +168,7 @@ func (v *settingsWindow) themeCard(c *ui.Context, key, id, title, desc string, s
 					}
 				})
 			})
-			ui.Text(c, desc).FontSize(11).TextColor(t.TextMuted).MaxLines(2)
+			ui.Text(c, desc).FontSize(12).TextColor(t.TextMuted).MaxLines(2)
 		})
 	})
 	if card.Changed() {
@@ -177,15 +185,15 @@ func (v *settingsWindow) sidebar(c *ui.Context) {
 		ui.Row(c).Padding(4, 6).Gap(8).AlignItems(ui.Center).Children(func() {
 			brandMark(c, 26)
 			ui.Column(c).Gap(1).MinWidth(0).Children(func() {
-				ui.Text(c, brand.Name).FontSize(14).FontWeight(650).MaxLines(1)
-				ui.Text(c, brand.ChineseName+" "+Version).FontSize(11).TextColor(t.TextMuted).MaxLines(1)
+				ui.Text(c, brand.Name).FontSize(14).FontWeight(700).MaxLines(1)
+				ui.Text(c, brand.ChineseName+" "+Version).FontSize(12).TextColor(t.TextMuted).MaxLines(1)
 			})
 		})
 		ui.Column(c.Key("settings-nav")).Role(ui.RoleTabList).Gap(3).FillWidth().Grow(1).Children(func() {
 			for i, label := range settingsNavItems {
 				selected := v.tab == i
-				btn := ui.Toggle(c.Key("nav-"+label), &selected, "").FillWidth().Height(34).
-					Padding(0, 10).Radius(8).Label(label).Border(0, ui.Transparent).Justify(ui.Start)
+				btn := ui.Toggle(c.Key("nav-"+label), &selected, "").FillWidth().Height(36).
+					Padding(0, 10).Gap(8).Radius(8).Label(label).Border(0, ui.Transparent).Justify(ui.Start).AlignItems(ui.Center)
 				switch {
 				case selected:
 					btn.Background(brand.Soft(c)).TextColor(brand.Ink(c)).Border(1, brand.Ink(c).Alpha(.16))
@@ -197,9 +205,14 @@ func (v *settingsWindow) sidebar(c *ui.Context) {
 					btn.Background(ui.Transparent)
 				}
 				btn.Children(func() {
-					weight := 500
+					iconColor := t.TextMuted
+					weight := 400
 					if selected {
+						iconColor = brand.Ink(c)
 						weight = 600
+					}
+					if i < len(settingsNavIcons) {
+						ui.Icon(c, settingsNavIcons[i]).Size(15, 15).TextColor(iconColor).Shrink(0).AccessHidden(true)
 					}
 					ui.Text(c, label).FontSize(13).FontWeight(weight).MaxLines(1)
 				})
@@ -274,7 +287,14 @@ func (v *settingsWindow) view(c *ui.Context) {
 			brand.ApplyGlassBar(c, footer, true, t.Background, t.Border)
 			footer.Children(func() {
 				if v.notice != "" {
-					ui.Text(c, v.notice).FontSize(12).TextColor(t.TextMuted).MaxLines(2).Grow(1).MinWidth(0).Tooltip(v.notice).Selectable()
+					noticeColor := t.TextMuted
+					switch {
+					case strings.HasPrefix(v.notice, "设置已保存"), strings.HasPrefix(v.notice, "已修正"), strings.Contains(v.notice, "已配置"):
+						noticeColor = brand.Success(t.Dark)
+					case strings.Contains(v.notice, "失败"), strings.Contains(v.notice, "请修正"):
+						noticeColor = t.Danger
+					}
+					ui.Text(c, v.notice).FontSize(12).TextColor(noticeColor).MaxLines(2).Grow(1).MinWidth(0).Tooltip(v.notice).Selectable()
 				} else {
 					ui.Spacer(c).Grow(1).MinWidth(0)
 				}
@@ -319,24 +339,24 @@ func (v *settingsWindow) generalTab(c *ui.Context, useSidebar bool) {
 			if ui.Switch(c.Key("autostart"), &v.autostart).Label("开机自启").Changed() {
 				s.setAutostart(v.autostart)
 			}
-			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-				ui.Text(c, "开机自启").FontWeight(500)
-				ui.Text(c, "登录后在托盘待命，改动立即生效。").FontSize(11).TextColor(t.TextMuted)
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Text(c, "开机自启").FontWeight(600)
+				ui.Text(c, "登录后在托盘待命，改动立即生效。").FontSize(12).TextColor(t.TextMuted)
 			})
 		})
 		ui.Box(c).FillWidth().Height(1).Background(brand.GlassDivider(c))
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 			ui.Switch(c.Key("close-after-copy"), &v.draft.HideAfterCopy).Label("复制后关闭图片").Disabled(v.saving)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-				ui.Text(c, "复制后关闭图片").FontWeight(500)
-				ui.Text(c, "置顶图片继续保留。关闭会清空该图片及其标注。").FontSize(11).TextColor(t.TextMuted)
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Text(c, "复制后关闭图片").FontWeight(600)
+				ui.Text(c, "置顶图片继续保留。关闭会清空该图片及其标注。").FontSize(12).TextColor(t.TextMuted)
 			})
 		})
 	})
 	settingCard(c, func() {
 		ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "外观模式").FontWeight(600)
-			ui.Text(c, "点选即时预览").FontSize(11).TextColor(t.TextMuted)
+			ui.Text(c, "点选即时预览").FontSize(12).TextColor(t.TextMuted)
 		})
 		appearanceModes := []string{config.AppearanceSystem, config.AppearanceLight, config.AppearanceDark}
 		modeIdx := 0
@@ -353,7 +373,7 @@ func (v *settingsWindow) generalTab(c *ui.Context, useSidebar bool) {
 		ui.Box(c).FillWidth().Height(1).Background(brand.GlassDivider(c))
 		ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "界面配色").FontWeight(600)
-			ui.Text(c, "浅/深色自动适配").FontSize(11).TextColor(t.TextMuted)
+			ui.Text(c, "浅/深色自动适配").FontSize(12).TextColor(t.TextMuted)
 		})
 		blueSwatches := [3]ui.Color{ui.Hex("#FFFFFF"), ui.Hex("#F4F4F6"), ui.Hex("#2563EB")}
 		graphiteSwatches := [3]ui.Color{ui.Hex("#FFFFFF"), ui.Hex("#F5F5F5"), ui.Hex("#18181B")}
@@ -370,9 +390,9 @@ func (v *settingsWindow) generalTab(c *ui.Context, useSidebar bool) {
 			if ui.Switch(c.Key("glass-ui"), &v.draft.GlassUI).Label("液态玻璃质感").Disabled(v.saving).Changed() {
 				v.setGlassPreview(v.draft.GlassUI)
 			}
-			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-				ui.Text(c, "液态玻璃质感（MyGo Glass）").FontWeight(500)
-				ui.Text(c, "编辑器工具栏、样式弹窗、选区操作条、钉图胶囊与录屏控制条使用液态玻璃效果；macOS / Windows 11 同步启用原生窗口毛玻璃。").FontSize(11).TextColor(t.TextMuted).MaxLines(2)
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Text(c, "液态玻璃质感（MyGo Glass）").FontWeight(600)
+				ui.Text(c, "编辑器工具栏、样式弹窗、选区操作条、钉图胶囊与录屏控制条使用液态玻璃效果；macOS / Windows 11 同步启用原生窗口毛玻璃。").FontSize(12).TextColor(t.TextMuted).MaxLines(2)
 			})
 		})
 	})
@@ -392,7 +412,7 @@ func (v *settingsWindow) generalTab(c *ui.Context, useSidebar bool) {
 			}
 		})
 		v.fieldError(c, "saveDir")
-		ui.Text(c, "设置后，图片窗口按 Ctrl+S 可一键直存；仍可在保存菜单中选择「另存为…」。").FontSize(11).TextColor(t.TextMuted)
+		ui.Text(c, "设置后，图片窗口按 Ctrl+S 可一键直存；仍可在保存菜单中选择「另存为…」。").FontSize(12).TextColor(t.TextMuted)
 	})
 	v.updateCard(c)
 	ui.Text(c, brand.Name+" "+brand.ChineseName+" "+Version+" · MyGo").FontSize(12).TextColor(t.TextMuted)

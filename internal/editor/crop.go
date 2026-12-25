@@ -176,7 +176,7 @@ func (a *App) cropInput(ev ui.InputEvent, zoom float64) bool {
 	p := a.toImage(ev.X, ev.Y, zoom)
 	switch ev.Kind {
 	case ui.InputPointerDown:
-		if ev.Button != 0 {
+		if ev.Button != 0 || ev.Mods&ui.Alt != 0 {
 			return false
 		}
 		if h, ok := a.cropHandleAt(ev.X, ev.Y, zoom); ok {
