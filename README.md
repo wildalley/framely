@@ -8,7 +8,7 @@
 
 基于 **Go + MyGo 原生 UI** 与 **零第三方依赖的 Rust 原生 ONNX 推理引擎** 构建，支持 **Windows、Linux 与 macOS**。一次框选即可完成复制、保存、标注、钉图、长截图、录屏、取字、提表格或翻译；每张图片独立开窗，关闭即销毁，全部窗口空闲后自动回收内存。
 
-[下载最新版](https://github.com/wildalley/framely/releases/latest) · [更新日志](CHANGELOG.md) · [发布说明](docs/releases/v0.6.7.md) · [开发说明](docs/NATIVE.md) · [问题反馈](https://github.com/wildalley/framely/issues)
+[下载最新版](https://github.com/wildalley/framely/releases/latest) · [更新日志](CHANGELOG.md) · [发布说明](docs/releases/v0.6.8.md) · [开发说明](docs/NATIVE.md) · [问题反馈](https://github.com/wildalley/framely/issues)
 
 ![Framely 原生截图编辑器](docs/images/framely.png)
 
@@ -27,18 +27,18 @@
 
 ## 下载与安装
 
-当前版本为 **v0.6.7**。发行包已内置屏幕采集、录屏与离线 OCR 组件，无需额外安装 Go、Python 或 FFmpeg（离线翻译模型在设置中按需下载）。
+当前版本为 **v0.6.8**。发行包已内置屏幕采集、录屏与离线 OCR 组件，无需额外安装 Go、Python 或 FFmpeg（离线翻译模型在设置中按需下载）。
 
 从 [GitHub Releases](https://github.com/wildalley/framely/releases/latest) 下载对应平台附件（发布页附 `SHA256SUMS`）：
 
 | 平台 | 安装包 |
 | --- | --- |
-| Windows x64 | `framely-0.6.7-windows-amd64-setup.exe` / `framely-0.6.7-windows-amd64-portable.zip` |
-| macOS 15+ (Apple Silicon) | `framely-0.6.7-darwin-arm64.dmg` |
-| macOS 15+ (Intel) | `framely-0.6.7-darwin-amd64.dmg` |
-| Ubuntu / Debian x64 | `framely-0.6.7-linux-amd64.deb`（`sudo apt install ./framely-0.6.7-linux-amd64.deb`） |
-| Arch Linux x64 | `framely-0.6.7-1-x86_64.pkg.tar.zst`（`sudo pacman -U ./framely-0.6.7-1-x86_64.pkg.tar.zst`） |
-| 其他 Linux x64 | `framely-0.6.7-linux-amd64-portable.tar.gz`（解压后执行 `./install.sh`） |
+| Windows x64 | `framely-0.6.8-windows-amd64-setup.exe` / `framely-0.6.8-windows-amd64-portable.zip` |
+| macOS 15+ (Apple Silicon) | `framely-0.6.8-darwin-arm64.dmg` |
+| macOS 15+ (Intel) | `framely-0.6.8-darwin-amd64.dmg` |
+| Ubuntu / Debian x64 | `framely-0.6.8-linux-amd64.deb`（`sudo apt install ./framely-0.6.8-linux-amd64.deb`） |
+| Arch Linux x64 | `framely-0.6.8-1-x86_64.pkg.tar.zst`（`sudo pacman -U ./framely-0.6.8-1-x86_64.pkg.tar.zst`） |
+| 其他 Linux x64 | `framely-0.6.8-linux-amd64-portable.tar.gz`（解压后执行 `./install.sh`） |
 
 > 升级前请先从托盘选择「退出 Framely」，再安装并启动新版。应用内置**非强制 GitHub 自动更新检查**，发现新版时可在设置中查看更新日志、忽略该版本，或直接下载并通过 `SHA256SUMS` 校验当前平台安装包（可在「设置 → 常规」关闭）。
 
@@ -46,7 +46,7 @@
 
 - **默认截图快捷键**：Windows `Win+Shift+S` · macOS `⌘+⇧+S` · Linux `Super+Shift+S`（长截图推荐 `Super+Shift+L`、录屏推荐 `Super+Shift+R`，均可在设置中自定义）。
 - **选区快捷操作**：悬停单击选中识别区域、滚轮/`Tab` 切层级、按住 `Alt` 临时关闭吸附/磁吸、方向键平移 / `Ctrl+方向键` 调尺寸（加 `Shift` 为 10px）、`Enter` 直接复制、双击钉图、`C` 复制颜色、`R` 重复上次区域、`Esc` 取消。
-- **编辑器快捷键**：`Ctrl/Cmd+C` 复制、`Ctrl/Cmd+S` 保存、`Ctrl/Cmd+D` 复制标注、`Ctrl/Cmd+滚轮` 缩放、`C` 裁剪、`N` 序号、`Ctrl/Cmd+W` 关闭。
+- **编辑器快捷键**：`Ctrl/Cmd+C` 复制、`Ctrl/Cmd+S` 保存、`Ctrl/Cmd+D` 复制标注、`Ctrl/Cmd+滚轮` 缩放、`C` 裁剪、`N` 序号、`Alt+左键拖动` 任意工具下移动窗口、`Ctrl/Cmd+W` 关闭。
 
 ```bash
 framely                 # 启动或唤起托盘实例
@@ -72,7 +72,7 @@ framely ./example.png   # 打开图片进入编辑器
 
 | 层次 | 技术实现 |
 | --- | --- |
-| 应用与原生 UI | Go 1.27.4 + [MyGo](https://github.com/egoist/mygo) 0.10.0（原生窗口 + `Flyout` 附着浮窗 + `plugins/glass` 液态玻璃） |
+| 应用与原生 UI | Go 1.27.4 + [MyGo](https://github.com/egoist/mygo) 0.11.1（原生窗口 + `Flyout` 附着浮窗 + `plugins/glass` 液态玻璃） |
 | 采集与录屏 | Linux PipeWire / Portal、Windows WGC、macOS ScreenCaptureKit + 精简 LGPL FFmpeg 9.0.2 |
 | 离线 OCR / 翻译 | 零第三方 Crate 依赖的 Rust 原生 Worker（`workers/ocr-native`）+ ONNX Runtime C API（PP-OCRv6 / OPUS-MT） |
 
