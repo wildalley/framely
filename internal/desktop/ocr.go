@@ -16,6 +16,7 @@ import (
 	"github.com/wildalley/framely/internal/editor"
 	"github.com/wildalley/framely/internal/ocr"
 	"github.com/wildalley/framely/internal/ocrtext"
+	"github.com/wildalley/framely/internal/render"
 	"github.com/wildalley/framely/internal/translate"
 )
 
@@ -40,7 +41,7 @@ func (s *application) recognize(picture editor.Picture, startTab int) {
 	defer picture.Close()
 	retained := picture.Retain()
 	ctx, cancel := context.WithCancel(s.ctx)
-	progress, complete := s.startOCRMode(cancel, startTab)
+	progress, complete := s.startOCRModeWithSource(cancel, startTab, picture.Retain())
 	pixels := picture.OCRPixels()
 	s.worker(func() {
 		defer retained.Close()
@@ -84,6 +85,15 @@ type ocrWindow struct {
 	trConfig      config.Config
 	trGeneration  uint64 // identifies the request allowed to update the window
 
+	// In-place image translation state (reuses source pixels retained until close).
+	ocrLines   []ocr.Line
+	srcPicture *editor.Picture
+	srcPixels  *image.RGBA
+	srcBitmap  *ui.Bitmap
+	imgTr      ocrImageTranslation
+	copyImage  func([]byte) error
+	openImage  func(*image.RGBA, bool)
+
 	// Table reconstruction & Excel/CSV export, on the fourth tab.
 	autoTable      bool
 	table          ocr.Table
@@ -118,6 +128,7 @@ func newOCRWindow() *ocrWindow {
 		selection:    ocrtext.New("", false),
 		anchor:       -1,
 		copyText:     func(text string) error { mygo.Clipboard.WriteText(text); return nil },
+		copyImage:    func(data []byte) error { return mygo.Clipboard.WriteImage(data) },
 		tableHeader:  true,
 		tableNumbers: true,
 		tableEditRow: -1,
@@ -153,6 +164,20 @@ func (s *application) openOCR() *ocrWindow {
 		})
 	}
 	v.openSettings = s.showTranslationSettings
+	v.openImage = func(pixels *image.RGBA, pinned bool) {
+		if pixels == nil {
+			return
+		}
+		pic, err := editor.PictureFromPixels(pixels, "译图")
+		if err != nil {
+			s.notify("打开译图失败：" + err.Error())
+			return
+		}
+		if pinned {
+			pic = pic.WithPick(editor.Pick{Action: editor.PickPin})
+		}
+		s.showPicture(pic, nil, "")
+	}
 	v.saveFile = func(title, defaultName, filterName, ext string) (string, error) {
 		return mygo.Dialog.Save(mygo.SaveDialogOptions{
 			Parent:      v.win,
@@ -186,7 +211,18 @@ func (s *application) startOCRWith(cancel context.CancelFunc, translate bool) (f
 }
 
 func (s *application) startOCRMode(cancel context.CancelFunc, startTab int) (func(ocr.Progress), func(ocr.Result, error)) {
+	return s.startOCRModeWithSource(cancel, startTab, editor.Picture{})
+}
+
+func (s *application) startOCRModeWithSource(cancel context.CancelFunc, startTab int, source editor.Picture) (func(ocr.Progress), func(ocr.Result, error)) {
 	v := s.openOCR()
+	if px := source.OCRPixels(); px != nil {
+		pic := source
+		v.srcPicture = &pic
+		v.srcPixels = px
+	} else {
+		source.Close()
+	}
 	v.autoTranslate = startTab == ocrTabTranslate
 	v.autoTable = startTab == ocrTabTable
 	if startTab == ocrTabTable {
@@ -241,6 +277,16 @@ func (v *ocrWindow) release() {
 	v.closeWindow = nil
 	v.hits, v.hitUsed, v.sweep = nil, 0, ocrSweep{}
 	v.resetTranslation()
+	v.resetImageTranslation()
+	v.ocrLines = nil
+	if v.srcPicture != nil {
+		v.srcPicture.Close()
+		v.srcPicture = nil
+	}
+	v.srcPixels = nil
+	v.srcBitmap = nil
+	v.copyImage = nil
+	v.openImage = nil
 	v.trConfig = config.Config{}
 	v.translator, v.run, v.later, v.openSettings = nil, nil, nil, nil
 	v.table, v.tableOrig = ocr.Table{}, ocr.Table{}
@@ -300,6 +346,8 @@ func (v *ocrWindow) finishPreparedWithTable(result ocr.Result, err error, next *
 	}
 	v.setPrepared(next, true)
 	v.setTable(tbl)
+	v.ocrLines = slices.Clone(result.Lines)
+	v.resetImageTranslation()
 	v.status = fmt.Sprintf("识别完成 · %d 行 · 点选文字，组合复制", len(result.Lines))
 	if tbl.LooksLikeTable() {
 		v.status = fmt.Sprintf("识别完成 · %d 行 · 检测到 %d×%d 表格", len(result.Lines), tbl.NumRows(), tbl.NumCols())
@@ -393,7 +441,11 @@ func (v *ocrWindow) view(c *ui.Context) {
 		return
 	}
 	if v.tab == ocrTabTranslate && c.Shortcut(ui.Cmd, ui.KeyC) {
-		v.copy(c, v.tr.text)
+		if v.imgTr.mode == translateModeImage && v.imgTr.pixels != nil {
+			v.copyTranslatedImage(c)
+		} else {
+			v.copy(c, v.tr.text)
+		}
 	}
 	if v.tab == ocrTabTable && v.tableEditRow < 0 && c.Shortcut(ui.Cmd, ui.KeyC) {
 		if tsv := v.table.TSV(); tsv != "" {
@@ -565,6 +617,30 @@ func (v *ocrWindow) view(c *ui.Context) {
 		brand.ApplyGlassBar(c, footer, true, t.Background, t.Border)
 		footer.Children(func() {
 			if v.tab == ocrTabTranslate {
+				if v.imgTr.mode == translateModeImage {
+					hasImg := v.imgTr.pixels != nil && !v.imgTr.running
+					compare := v.imgTr.showOriginal
+					cmpBtn := ui.Toggle(c.Key("imgtr-compare"), &compare, "对比原图").Disabled(!hasImg)
+					if compare {
+						cmpBtn.Background(brand.Soft(c)).TextColor(brand.Ink(c)).Border(1, t.Accent)
+					} else {
+						brand.GlassButton(c, cmpBtn)
+					}
+					if cmpBtn.Changed() {
+						v.imgTr.showOriginal = compare
+					}
+					ui.Spacer(c).Grow(1).MinWidth(0)
+					if ui.Button(c.Key("imgtr-save"), "保存译图").Disabled(!hasImg || v.imgTr.exporting).Clicked() {
+						v.saveTranslatedImage(c)
+					}
+					if ui.Button(c.Key("imgtr-pin"), "钉住译图").Disabled(!hasImg || v.openImage == nil).Clicked() {
+						v.openImage(render.ToRGBA(v.imgTr.pixels), true)
+					}
+					if ui.PrimaryButton(c.Key("imgtr-copy"), "复制译图").Disabled(!hasImg || v.imgTr.exporting).Clicked() {
+						v.copyTranslatedImage(c)
+					}
+					return
+				}
 				if ui.Button(c, "复制原文").Disabled(strings.TrimSpace(v.text) == "").Clicked() {
 					v.copy(c, v.text)
 				}

@@ -2,13 +2,41 @@ package desktop
 
 import (
 	"context"
+	"fmt"
+	"image"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/wildalley/framely/internal/brand"
 	"github.com/wildalley/framely/internal/config"
+	"github.com/wildalley/framely/internal/ocr"
+	"github.com/wildalley/framely/internal/render"
 	"github.com/wildalley/framely/internal/translate"
 )
+
+const (
+	translateModeText  = 0
+	translateModeImage = 1
+)
+
+type ocrImageTranslation struct {
+	mode         int // translateModeText or translateModeImage
+	showOriginal bool
+	running      bool
+	exporting    bool
+	cancel       context.CancelFunc
+	gen          uint64
+	target       string
+	provider     string
+	pixels       *image.RGBA
+	bitmap       *ui.Bitmap
+	err          string
+	hint         string
+	action       string
+	blocksDone   int
+	blocksTotal  int
+}
 
 // setTranslationConfig replaces the request's immutable configuration on the
 // main thread. A changed service invalidates pending/results from the old one;
@@ -24,6 +52,7 @@ func (v *ocrWindow) setTranslationConfig(next config.Config) {
 		previous.TranslateTarget != next.TranslateTarget
 	if changed {
 		v.resetTranslation()
+		v.resetImageTranslation()
 		v.autoTranslate = false
 	}
 	if previous.TranslateTarget != next.TranslateTarget {
@@ -93,6 +122,165 @@ func (v *ocrWindow) startTranslate() {
 var targetLabels = []string{"自动", "译成中文", "译成英文"}
 var targetValues = []string{translate.Auto, translate.Chinese, translate.English}
 
+func (v *ocrWindow) canImageTranslate() bool {
+	return v.srcPixels != nil && len(v.ocrLines) > 0
+}
+
+func (v *ocrWindow) resetImageTranslation() {
+	if v.imgTr.cancel != nil {
+		v.imgTr.cancel()
+	}
+	mode := v.imgTr.mode
+	v.imgTr = ocrImageTranslation{mode: mode, gen: v.imgTr.gen + 1}
+}
+
+func (v *ocrWindow) cancelImageTranslation() {
+	if v.imgTr.cancel != nil {
+		v.imgTr.cancel()
+	}
+	v.imgTr.gen++
+	v.imgTr.running, v.imgTr.cancel = false, nil
+}
+
+func (v *ocrWindow) startImageTranslate() {
+	if v.closed || v.ctx.Err() != nil || v.translator == nil || !v.canImageTranslate() {
+		return
+	}
+	v.cancelImageTranslation()
+	gen := v.imgTr.gen
+	ctx, cancel := context.WithCancel(v.ctx)
+	v.imgTr.running = true
+	v.imgTr.cancel = cancel
+	v.imgTr.err, v.imgTr.hint, v.imgTr.action = "", "", ""
+	v.imgTr.blocksDone, v.imgTr.blocksTotal = 0, 0
+	v.imgTr.showOriginal = false
+
+	src := v.srcPixels
+	lines := append([]ocr.Line(nil), v.ocrLines...)
+	translator, target, provider, later := v.translator, v.target, v.provider, v.later
+	v.run(func() {
+		defer cancel()
+		blocks := render.GroupTextBlocks(lines, src.Bounds())
+		if len(blocks) == 0 {
+			later(func() {
+				if v.closed || gen != v.imgTr.gen {
+					return
+				}
+				v.imgTr.running, v.imgTr.cancel = false, nil
+				v.imgTr.err = "未检测到可覆盖翻译的文本区域"
+				v.imgTr.hint = v.imgTr.err
+			})
+			return
+		}
+		later(func() {
+			if v.closed || gen != v.imgTr.gen {
+				return
+			}
+			v.imgTr.blocksTotal = len(blocks)
+		})
+		for i := range blocks {
+			if ctx.Err() != nil {
+				return
+			}
+			res, err := translator(ctx, blocks[i].Source, target)
+			if err != nil {
+				later(func() {
+					if v.closed || gen != v.imgTr.gen || v.ctx.Err() != nil {
+						return
+					}
+					v.imgTr.running, v.imgTr.cancel = false, nil
+					v.imgTr.err = err.Error()
+					v.imgTr.hint, v.imgTr.action = translationRecovery(err)
+				})
+				return
+			}
+			blocks[i].Translated = strings.TrimSpace(res.Text)
+			done := i + 1
+			later(func() {
+				if v.closed || gen != v.imgTr.gen {
+					return
+				}
+				v.imgTr.blocksDone = done
+			})
+		}
+		out, err := render.RenderTranslatedImage(src, blocks)
+		if err != nil {
+			later(func() {
+				if v.closed || gen != v.imgTr.gen {
+					return
+				}
+				v.imgTr.running, v.imgTr.cancel = false, nil
+				v.imgTr.err = err.Error()
+				v.imgTr.hint = "生成译图失败"
+			})
+			return
+		}
+		preview := render.Preview(out, 2048)
+		later(func() {
+			if v.closed || gen != v.imgTr.gen || v.ctx.Err() != nil {
+				return
+			}
+			v.imgTr.running, v.imgTr.cancel = false, nil
+			v.imgTr.pixels = out
+			v.imgTr.bitmap = ui.NewBitmap(preview)
+			v.imgTr.target = target
+			v.imgTr.provider = provider
+		})
+	})
+}
+
+func (v *ocrWindow) copyTranslatedImage(c *ui.Context) {
+	if v.imgTr.pixels == nil || v.imgTr.exporting || v.copyImage == nil {
+		return
+	}
+	v.imgTr.exporting = true
+	px := v.imgTr.pixels
+	copyImg, later := v.copyImage, v.later
+	v.run(func() {
+		data, err := render.EncodeFastPNGContext(v.ctx, px)
+		if err == nil {
+			err = copyImg(data)
+		}
+		later(func() {
+			v.imgTr.exporting = false
+			if err != nil {
+				v.pendingToast = "复制译图失败：" + err.Error()
+			} else {
+				v.pendingToast = "已复制译图"
+			}
+		})
+	})
+}
+
+func (v *ocrWindow) saveTranslatedImage(c *ui.Context) {
+	if v.imgTr.pixels == nil || v.imgTr.exporting || v.saveFile == nil || v.writeFile == nil {
+		return
+	}
+	v.imgTr.exporting = true
+	px := v.imgTr.pixels
+	defaultName := fmt.Sprintf("framely-translated-%s.png", time.Now().Format("20060102-150405"))
+	saveFile, writeFile, later := v.saveFile, v.writeFile, v.later
+	v.run(func() {
+		path, err := saveFile("保存译图", defaultName, "PNG 图片", "png")
+		if err != nil || path == "" {
+			later(func() { v.imgTr.exporting = false })
+			return
+		}
+		data, err := render.EncodeFastPNGContext(v.ctx, px)
+		if err == nil {
+			err = writeFile(path, data)
+		}
+		later(func() {
+			v.imgTr.exporting = false
+			if err != nil {
+				v.pendingToast = "保存译图失败：" + err.Error()
+			} else {
+				v.pendingToast = "已保存译图"
+			}
+		})
+	})
+}
+
 // translationView shows the recognized text beside its translation, or
 // what is needed before translating.
 func (v *ocrWindow) translationView(c *ui.Context) {
@@ -120,27 +308,90 @@ func (v *ocrWindow) translationView(c *ui.Context) {
 					v.target = targetValues[i]
 				}
 			}
-			v.startTranslate()
+			if v.imgTr.mode == translateModeImage {
+				v.startImageTranslate()
+			} else {
+				v.startTranslate()
+			}
+		}
+		if v.canImageTranslate() {
+			modeRow := ui.Row(c.Key("translate-mode")).Height(28).Gap(2).Shrink(0).AlignItems(ui.Center)
+			if !brand.Glass() {
+				modeRow.Padding(2).Radius(7).Background(t.Surface).Border(1, t.Border.Alpha(.75))
+			}
+			modeRow.Children(func() {
+				for _, opt := range []struct {
+					key   string
+					label string
+					mode  int
+				}{{"tr-mode-text", "双栏文本", translateModeText}, {"tr-mode-img", "译图预览", translateModeImage}} {
+					on := v.imgTr.mode == opt.mode
+					b := ui.Toggle(c.Key(opt.key), &on, opt.label).Height(22).Padding(0, 8).Radius(5).FontSize(11).
+						Border(0, ui.Transparent).Shrink(0)
+					if on {
+						b.Background(brand.Soft(c)).TextColor(brand.Ink(c)).Border(1, brand.Ink(c).Alpha(.18))
+					} else if b.Hovered() {
+						b.Background(t.SurfaceHover)
+					} else {
+						b.Background(ui.Transparent).TextColor(t.TextMuted)
+					}
+					if b.Changed() && opt.mode != v.imgTr.mode {
+						v.imgTr.mode = opt.mode
+						if opt.mode == translateModeImage && !v.imgTr.running &&
+							(v.imgTr.pixels == nil || v.imgTr.target != v.target || v.imgTr.provider != v.provider) {
+							v.startImageTranslate()
+						}
+					}
+				}
+			})
 		}
 		status := "由 " + v.provider + " 翻译"
-		switch {
-		case v.running:
-			status = "等待识别完成…"
-		case v.tr.running:
-			status = "正在翻译…"
-		case v.tr.err != "":
-			status = v.tr.hint
-		case v.tr.canceled:
-			status = "已取消翻译"
-		case v.tr.source != "" && v.tr.source != v.text:
-			status = "原文已修改，可重新翻译"
+		if v.imgTr.mode == translateModeImage {
+			switch {
+			case v.running:
+				status = "等待识别完成…"
+			case v.imgTr.running:
+				if v.imgTr.blocksTotal > 0 {
+					status = fmt.Sprintf("正在原位翻译 %d / %d 区块…", v.imgTr.blocksDone, v.imgTr.blocksTotal)
+				} else {
+					status = "正在生成译图…"
+				}
+			case v.imgTr.err != "":
+				status = v.imgTr.hint
+			case v.imgTr.showOriginal:
+				status = "当前显示原图"
+			case v.imgTr.pixels != nil:
+				status = "原图覆盖译图已就绪"
+			}
+		} else {
+			switch {
+			case v.running:
+				status = "等待识别完成…"
+			case v.tr.running:
+				status = "正在翻译…"
+			case v.tr.err != "":
+				status = v.tr.hint
+			case v.tr.canceled:
+				status = "已取消翻译"
+			case v.tr.source != "" && v.tr.source != v.text:
+				status = "原文已修改，可重新翻译"
+			}
 		}
 		color := t.TextMuted
-		if v.tr.err != "" && !v.tr.running {
+		if (v.imgTr.mode == translateModeImage && v.imgTr.err != "" && !v.imgTr.running) ||
+			(v.imgTr.mode == translateModeText && v.tr.err != "" && !v.tr.running) {
 			color = t.Danger
 		}
 		ui.Text(c, status).FontSize(12).TextColor(color).MaxLines(2).Grow(1).MinWidth(0).Selectable()
-		if v.tr.running {
+		if v.imgTr.mode == translateModeImage {
+			if v.imgTr.running {
+				if ui.Button(c.Key("imgtr-cancel"), "取消").Clicked() {
+					v.cancelImageTranslation()
+				}
+			} else if ui.Button(c.Key("imgtr-again"), "重新生成").Disabled(v.running || !v.canImageTranslate()).Clicked() {
+				v.startImageTranslate()
+			}
+		} else if v.tr.running {
 			if ui.Button(c.Key("translate-cancel"), "取消翻译").Clicked() {
 				v.cancelTranslation()
 			}
@@ -148,6 +399,10 @@ func (v *ocrWindow) translationView(c *ui.Context) {
 			v.startTranslate()
 		}
 	})
+	if v.imgTr.mode == translateModeImage {
+		v.imageTranslationBody(c)
+		return
+	}
 	if v.tr.err != "" && !v.tr.running {
 		ui.Row(c).Wrap().Gap(8).Children(func() {
 			if ui.Button(c.Key("translate-recover"), v.tr.action).Clicked() && v.openSettings != nil {
@@ -238,5 +493,56 @@ func (v *ocrWindow) translationView(c *ui.Context) {
 		if compactPanes {
 			pane("translate-source", "原文", v.text, "识别出的文字会出现在这里")
 		}
+	})
+}
+
+func (v *ocrWindow) imageTranslationBody(c *ui.Context) {
+	t := c.Theme()
+	if v.imgTr.err != "" && !v.imgTr.running {
+		ui.Row(c).Wrap().Gap(8).Children(func() {
+			if v.imgTr.action != "" && ui.Button(c.Key("imgtr-recover"), v.imgTr.action).Clicked() && v.openSettings != nil {
+				v.openSettings()
+			}
+			if ui.Button(c.Key("imgtr-retry"), "重试").Clicked() {
+				v.startImageTranslate()
+			}
+		})
+	}
+	card := ui.Box(c.Key("imgtr-preview-card")).Grow(1).MinHeight(120).FillWidth().Padding(8).Radius(12)
+	brand.ApplyGlassCard(c, card, t.Surface, t.Border)
+	card.Children(func() {
+		if v.srcPixels != nil && v.srcBitmap == nil {
+			v.srcBitmap = ui.NewBitmap(render.Preview(v.srcPixels, 2048))
+		}
+		bm := v.imgTr.bitmap
+		px := v.imgTr.pixels
+		if v.imgTr.showOriginal || bm == nil {
+			bm = v.srcBitmap
+			px = v.srcPixels
+		}
+		if bm == nil || px == nil {
+			ui.Column(c).Fill().Justify(ui.Center).AlignItems(ui.Center).Gap(6).Children(func() {
+				ui.Text(c, "译图预览不可用").FontSize(14).TextColor(t.TextMuted)
+			})
+			return
+		}
+		imgW, imgH := float32(px.Bounds().Dx()), float32(px.Bounds().Dy())
+		ui.Box(c.Key("imgtr-canvas")).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
+			if r.W <= 2 || r.H <= 2 || imgW <= 0 || imgH <= 0 {
+				return
+			}
+			scale := min(r.W/imgW, r.H/imgH)
+			dw, dh := imgW*scale, imgH*scale
+			dst := ui.Rect{
+				X: r.X + (r.W-dw)/2,
+				Y: r.Y + (r.H-dh)/2,
+				W: dw,
+				H: dh,
+			}
+			p.Clip(dst, 8, func() {
+				p.Image(bm, dst, ui.FillBox)
+			})
+			p.Stroke(dst, t.Border.Alpha(.7), 8, 1)
+		})
 	})
 }
