@@ -43,7 +43,8 @@ func (s *pick) canvas(c *ui.Context, v *pickView, sel doc.Rect, shown bool, w, h
 	bm, crop, bmOrigin := s.bitmap, v.crop, s.full.Bounds().Min
 	magnify := s.hover == v && (!s.adjusting || s.dragging && s.drag == dragResizeRegion)
 	pointer := s.pointer
-	hex, _ := s.colorAt(v, pointer, float64(w), float64(h))
+	hex, formattedColor, _ := s.formattedColorAt(v, pointer, float64(w), float64(h))
+	colorMode := s.opts.Color
 	pixel, _ := s.pixelAt(v, pointer, float64(w), float64(h))
 	adjusting := s.adjusting && s.active == v
 	snapActive := !shown && !s.opts.Color && s.snapShown && s.hover == v && s.snap.W > 0 && s.snap.H > 0
@@ -133,7 +134,7 @@ func (s *pick) canvas(c *ui.Context, v *pickView, sel doc.Rect, shown bool, w, h
 			}
 		}
 		if magnify && hex != "" {
-			drawMagnifier(p, r, bm, bmOrigin, pixel, pointer, hex)
+			drawMagnifier(p, r, bm, bmOrigin, pixel, pointer, hex, formattedColor, colorMode)
 		}
 	})
 	if adjusting && !s.dragging && s.opts.Actions {
@@ -149,10 +150,20 @@ const (
 // drawMagnifier shows the pixels around the pointer, the one under it
 // outlined, with its color and position, beside the pointer and away from
 // the screen's edges.
-func drawMagnifier(p *ui.Painter, r ui.Rect, bm *ui.Bitmap, origin, pixel image.Point, pointer doc.Point, hex string) {
-	info := []ui.Span{{Text: hex, Size: 12, Color: pickWhite, Font: "monospace"}}
-	coords := ui.Span{Text: fmt.Sprintf("%d, %d · C 复制", pixel.X, pixel.Y), Size: 11, Color: pickWhite.Alpha(.75)}
-	panel := ui.Rect{X: r.X + float32(pointer.X) + 20, Y: r.Y + float32(pointer.Y) + 20, W: loupeSize + 12, H: loupeSize + 52}
+func drawMagnifier(p *ui.Painter, r ui.Rect, bm *ui.Bitmap, origin, pixel image.Point, pointer doc.Point, hex, displayColor string, colorMode bool) {
+	if displayColor == "" {
+		displayColor = hex
+	}
+	info := []ui.Span{{Text: displayColor, Size: 12, Color: pickWhite, Font: "monospace"}}
+	hint := fmt.Sprintf("%d, %d · C 复制", pixel.X, pixel.Y)
+	if colorMode {
+		hint = fmt.Sprintf("%d, %d · Tab 切格式", pixel.X, pixel.Y)
+	}
+	coords := ui.Span{Text: hint, Size: 11, Color: pickWhite.Alpha(.75)}
+	infoW, _ := p.MeasureText(0, info...)
+	coordsW, _ := p.MeasureText(0, coords)
+	panelW := max(float32(loupeSize+12), max(infoW+36, coordsW+16))
+	panel := ui.Rect{X: r.X + float32(pointer.X) + 20, Y: r.Y + float32(pointer.Y) + 20, W: panelW, H: loupeSize + 52}
 	if panel.X+panel.W > r.X+r.W {
 		panel.X = r.X + float32(pointer.X) - 20 - panel.W
 	}
@@ -161,7 +172,7 @@ func drawMagnifier(p *ui.Painter, r ui.Rect, bm *ui.Bitmap, origin, pixel image.
 	}
 	p.Fill(panel, pickHintBg, 10)
 	p.Stroke(panel, ui.RGBA(255, 255, 255, .14), 10, 1)
-	view := ui.Rect{X: panel.X + 6, Y: panel.Y + 6, W: loupeSize, H: loupeSize}
+	view := ui.Rect{X: panel.X + (panel.W-loupeSize)/2, Y: panel.Y + 6, W: loupeSize, H: loupeSize}
 	half := loupeCells / 2
 	src := ui.Rect{X: float32(pixel.X - origin.X - half), Y: float32(pixel.Y - origin.Y - half), W: loupeCells, H: loupeCells}
 	p.Clip(view, 6, func() {

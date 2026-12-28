@@ -92,8 +92,9 @@ type pick struct {
 	sel       doc.Rect
 	drag      pickDrag
 	handle    int
-	pointer   doc.Point
-	hover     *pickView
+	pointer     doc.Point
+	hover       *pickView
+	colorFormat colorFormat
 
 	// Auto-detected window / UI element snapping while hovering before drag.
 	nativeWindows []image.Rectangle

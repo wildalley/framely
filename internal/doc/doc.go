@@ -62,20 +62,22 @@ type Annotation struct {
 	Fill        string   `json:"fill"`
 	StrokeWidth float64  `json:"strokeWidth"`
 	Opacity     float64  `json:"opacity"`
-	FontSize    float64  `json:"fontSize"`
-	CornerRatio *float64 `json:"cornerRatio,omitempty"`
-	Blur        bool     `json:"blur,omitempty"`
+	FontSize     float64  `json:"fontSize"`
+	CornerRatio  *float64 `json:"cornerRatio,omitempty"`
+	Blur         bool     `json:"blur,omitempty"`
+	TextBackdrop bool     `json:"textBackdrop,omitempty"`
 }
 
 // Style is the editable look of an annotation, kept per tool so each tool
 // remembers its own setup.
 type Style struct {
-	Color       string
-	StrokeWidth float64
-	Opacity     float64
-	FontSize    float64
-	CornerRatio float64
-	Blur        bool
+	Color        string
+	StrokeWidth  float64
+	Opacity      float64
+	FontSize     float64
+	CornerRatio  float64
+	Blur         bool
+	TextBackdrop bool
 }
 
 // Colors are the swatches of the style panel.
@@ -102,7 +104,7 @@ func (a *Annotation) Style() Style {
 	if half := math.Min(math.Abs(a.Width), math.Abs(a.Height)) / 2; a.Type == ToolRectangle && half > 0 {
 		ratio = a.CornerRadius() / half
 	}
-	return Style{Color: a.Color, StrokeWidth: a.StrokeWidth, Opacity: a.Opacity, FontSize: a.FontSize, CornerRatio: ratio, Blur: a.Blur}
+	return Style{Color: a.Color, StrokeWidth: a.StrokeWidth, Opacity: a.Opacity, FontSize: a.FontSize, CornerRatio: ratio, Blur: a.Blur, TextBackdrop: a.TextBackdrop}
 }
 
 // SetStyle replaces the annotation's look. Mosaics stay opaque: their
@@ -113,6 +115,9 @@ func (a *Annotation) SetStyle(s Style) {
 	a.Color, a.StrokeWidth, a.Opacity, a.FontSize = s.Color, s.StrokeWidth, s.Opacity, s.FontSize
 	if a.Type == ToolRectangle {
 		a.CornerRatio = ptr(ClampCornerRatio(s.CornerRatio))
+	}
+	if a.Type == ToolText {
+		a.TextBackdrop = s.TextBackdrop
 	}
 	if a.Type == ToolStep {
 		oldD := StepDiameter(oldFont)
@@ -477,7 +482,7 @@ func Equal(a, b []Annotation) bool {
 			x.Width == y.Width && x.Height == y.Height &&
 			eqPtr(x.EndX, y.EndX) && eqPtr(x.EndY, y.EndY) && eqPtr(x.Text, y.Text) &&
 			x.Step == y.Step &&
-			eqPtr(x.CornerRatio, y.CornerRatio) && x.Blur == y.Blur &&
+			eqPtr(x.CornerRatio, y.CornerRatio) && x.Blur == y.Blur && x.TextBackdrop == y.TextBackdrop &&
 			x.Color == y.Color && x.Fill == y.Fill && x.StrokeWidth == y.StrokeWidth &&
 			x.Opacity == y.Opacity && x.FontSize == y.FontSize && slices.Equal(x.Points, y.Points)
 	})

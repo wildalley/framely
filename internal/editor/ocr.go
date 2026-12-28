@@ -6,9 +6,24 @@ import (
 	"image"
 
 	"github.com/wildalley/framely/internal/capture"
+	"github.com/wildalley/framely/internal/doc"
 	"github.com/wildalley/framely/internal/ocr"
 	"github.com/wildalley/framely/internal/render"
 )
+
+// editorOCRCache holds the most recent full-image OCR result for this window
+// so switching between Text, Translate, and Table views on an unchanged image
+// avoids re-running ONNX inference. Cleared on window close.
+type editorOCRCache struct {
+	pixels      *image.RGBA
+	cornerRatio float64
+	annotations []doc.Annotation
+	result      ocr.Result
+}
+
+func (c *editorOCRCache) matches(px *image.RGBA, ratio float64, list []doc.Annotation) bool {
+	return c != nil && c.pixels == px && c.cornerRatio == ratio && doc.Equal(c.annotations, list)
+}
 
 func (a *App) recognize(region bool) { a.recognizeWith(region, false) }
 
@@ -19,13 +34,34 @@ func (a *App) recognizeWith(region, asTable bool) {
 		return
 	}
 	a.finishEditing()
+	list := annotationSnapshot(a.history.Present())
+	ratio := a.history.ImageCornerRatio()
+	if !region && a.ocrCache.matches(a.pixels, ratio, list) {
+		cached := a.ocrCache.result
+		if asTable && a.OnOCRTableStart != nil {
+			_, complete := a.OnOCRTableStart(func() {})
+			if complete != nil {
+				complete(cached, nil)
+			}
+			return
+		}
+		if a.OnOCRStart != nil {
+			_, complete := a.OnOCRStart(func() {})
+			if complete != nil {
+				complete(cached, nil)
+			}
+			return
+		}
+		if a.OnOCRResult != nil {
+			a.OnOCRResult(cached)
+			return
+		}
+	}
 	ctx, cancel := context.WithCancel(a.ctx)
 	a.ocrCancel = cancel
 	a.ocrRunning = true
-	list := annotationSnapshot(a.history.Present())
 	a.ensureMosaicFor(list)
 	px, mosaic, blur := a.pixels, a.mosaicPx, a.blurPx
-	ratio := a.history.ImageCornerRatio()
 	lease := a.lease.Retain()
 	go func() {
 		defer lease.Release()
@@ -57,6 +93,17 @@ func (a *App) recognizeWith(region, asTable bool) {
 				}
 				return render.FlattenRegionWithBlur(px, mosaic, blur, list, ratio, r)
 			}, progress)
+		}
+		if err == nil && !region {
+			cachedResult := result
+			a.later(func() {
+				a.ocrCache = &editorOCRCache{
+					pixels:      px,
+					cornerRatio: ratio,
+					annotations: list,
+					result:      cachedResult,
+				}
+			})
 		}
 		if complete != nil {
 			complete(result, err)

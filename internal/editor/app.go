@@ -87,6 +87,7 @@ type App struct {
 	busy          bool
 	ocrRunning    bool
 	ocrCancel     context.CancelFunc
+	ocrCache      *editorOCRCache
 	panel         Panel
 	lastPanel     Panel
 	lastStyleBar  bool
@@ -132,6 +133,7 @@ type App struct {
 	OnOCRResult     func(ocr.Result)
 	OnOCRStart      func(context.CancelFunc) (func(ocr.Progress), func(ocr.Result, error))
 	OnOCRTableStart func(context.CancelFunc) (func(ocr.Progress), func(ocr.Result, error))
+	OnEditorPrefs   func(config.EditorPrefs)
 }
 
 func New(cfg config.Config) *App {
@@ -145,7 +147,94 @@ func New(cfg config.Config) *App {
 	for _, t := range doc.DrawTools {
 		a.styles[t] = doc.DefaultStyle(t)
 	}
+	a.applyEditorPrefs(cfg.Editor)
 	return a
+}
+
+func (a *App) applyEditorPrefs(p config.EditorPrefs) {
+	for _, t := range doc.DrawTools {
+		saved, ok := p.ToolStyles.Get(string(t))
+		if !ok {
+			continue
+		}
+		s := a.styles[t]
+		if len(saved.Color) == 7 && saved.Color[0] == '#' {
+			s.Color = saved.Color
+		}
+		if saved.StrokeWidth >= 1 && saved.StrokeWidth <= 64 {
+			s.StrokeWidth = saved.StrokeWidth
+		}
+		if saved.Opacity >= 0.1 && saved.Opacity <= 1.0 {
+			s.Opacity = saved.Opacity
+		}
+		if saved.FontSize >= 10 && saved.FontSize <= 120 {
+			s.FontSize = saved.FontSize
+		}
+		if t == doc.ToolRectangle {
+			s.CornerRatio = doc.ClampCornerRatio(saved.CornerRatio)
+		}
+		if t == doc.ToolMosaic {
+			s.Blur = saved.Blur
+			s.Opacity = 1
+		}
+		if t == doc.ToolText {
+			s.TextBackdrop = saved.TextBackdrop
+		}
+		a.styles[t] = s
+	}
+	switch render.Format(p.ExportFormat) {
+	case render.PNG, render.JPEG, render.WebP:
+		a.exportFormat = render.Format(p.ExportFormat)
+	}
+	if p.ExportQuality >= 0.5 && p.ExportQuality <= 1.0 {
+		a.exportQuality = p.ExportQuality
+	}
+	switch render.BeautifyPreset(p.BeautifyPreset) {
+	case render.BeautifyNone, render.BeautifyCloud, render.BeautifyMist, render.BeautifySlate, render.BeautifySunset, render.BeautifyPaper:
+		a.beautify.Preset = render.BeautifyPreset(p.BeautifyPreset)
+	}
+	if p.BeautifyPad >= 16 && p.BeautifyPad <= 96 {
+		a.beautify.Padding = p.BeautifyPad
+	}
+	if p.BeautifyRadius >= 0 && p.BeautifyRadius <= 32 {
+		a.beautify.Radius = p.BeautifyRadius
+	}
+	a.beautify.Shadow = !p.BeautifyNoShadow
+}
+
+func (a *App) editorPrefsSnapshot() config.EditorPrefs {
+	var styles config.ToolStylesPrefs
+	for _, t := range doc.DrawTools {
+		s, ok := a.styles[t]
+		if !ok {
+			continue
+		}
+		styles.Set(string(t), config.ToolStylePrefs{
+			Color:        s.Color,
+			StrokeWidth:  s.StrokeWidth,
+			Opacity:      s.Opacity,
+			FontSize:     s.FontSize,
+			CornerRatio:  s.CornerRatio,
+			Blur:         s.Blur,
+			TextBackdrop: s.TextBackdrop,
+		})
+	}
+	return config.EditorPrefs{
+		ToolStyles:       styles,
+		ExportFormat:     string(a.exportFormat),
+		ExportQuality:    a.exportQuality,
+		BeautifyPreset:   string(a.beautify.Preset),
+		BeautifyPad:      a.beautify.Padding,
+		BeautifyRadius:   a.beautify.Radius,
+		BeautifyNoShadow: !a.beautify.Shadow,
+	}
+}
+
+func (a *App) persistEditorPrefs() {
+	if a.closed || a.OnEditorPrefs == nil {
+		return
+	}
+	a.OnEditorPrefs(a.editorPrefsSnapshot())
 }
 
 // Open creates a window only after a complete image has been decoded. It is
@@ -266,10 +355,11 @@ func (a *App) release() {
 	a.dockPassThrough = false
 	a.dockDragging = false
 	a.closeExternalDock()
-	a.ocrRunning, a.ocrCancel = false, nil
+	a.ocrRunning, a.ocrCancel, a.ocrCache = false, nil, nil
 	a.OnOCRResult = nil
 	a.OnOCRStart = nil
 	a.OnOCRTableStart = nil
+	a.OnEditorPrefs = nil
 	a.OnCapture, a.OnScroll, a.OnSettings, a.OnRecord, a.OnGIF = nil, nil, nil, nil, nil
 	a.image, a.pixels, a.mosaicPx, a.blurPx = nil, nil, nil, nil
 	a.bitmap, a.mosaic, a.blur = nil, nil, nil

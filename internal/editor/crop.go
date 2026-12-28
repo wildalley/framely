@@ -162,11 +162,12 @@ func (a *App) restoreCropBackup() bool {
 func (a *App) cropHandleAt(x, y float32, zoom float64) (doc.Handle, bool) {
 	r := a.cropRect
 	b := doc.Rect{X: float64(r.Min.X), Y: float64(r.Min.Y), W: float64(r.Dx()), H: float64(r.Dy())}
+	var buf [8]handlePoint
 	closest, distance := doc.Handle(""), float64(handleGrab)
-	for h, p := range rectHandles(b, zoom) {
-		d := math.Hypot(float64(x)-p.X, float64(y)-p.Y)
-		if d < distance || d == distance && (closest == "" || h < closest) {
-			closest, distance = h, d
+	for _, hp := range rectHandles(b, zoom, &buf) {
+		d := math.Hypot(float64(x)-hp.point.X, float64(y)-hp.point.Y)
+		if d < distance || d == distance && (closest == "" || hp.handle < closest) {
+			closest, distance = hp.handle, d
 		}
 	}
 	return closest, closest != ""
@@ -290,8 +291,9 @@ func (a *App) drawCropOverlay(p *ui.Painter, r ui.Rect, zoom float64, accent ui.
 	}
 	p.Stroke(ui.Rect{X: x, Y: y, W: w, H: h}, accent, 0, 1.5)
 	b := doc.Rect{X: float64(cr.Min.X), Y: float64(cr.Min.Y), W: float64(cr.Dx()), H: float64(cr.Dy())}
-	for _, hp := range rectHandles(b, zoom) {
-		cx, cy := r.X+float32(hp.X), r.Y+float32(hp.Y)
+	var buf [8]handlePoint
+	for _, hp := range rectHandles(b, zoom, &buf) {
+		cx, cy := r.X+float32(hp.point.X), r.Y+float32(hp.point.Y)
 		p.FillPath((&ui.Path{}).Circle(cx, cy, handleRadius+1.5), ui.RGBA(0, 0, 0, .18))
 		circle := (&ui.Path{}).Circle(cx, cy, handleRadius)
 		p.FillPath(circle, ui.RGBA(255, 255, 255, 1))

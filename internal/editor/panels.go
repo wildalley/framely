@@ -31,6 +31,9 @@ func (a *App) changeStyle(change func(*doc.Style), live bool) {
 	preset := a.styles[t]
 	change(&preset)
 	a.styles[t] = preset
+	if !live {
+		a.persistEditorPrefs()
+	}
 	list := a.history.Present()
 	i := doc.IndexOf(list, a.selected)
 	if i < 0 {
@@ -77,6 +80,7 @@ func (a *App) slider(c *ui.Context, key, label string, value, lo, hi float64, su
 		if a.slidingKey == key && !held {
 			a.slidingKey = ""
 			a.history.End()
+			a.persistEditorPrefs()
 		}
 	})
 }
@@ -242,17 +246,26 @@ func (a *App) appearancePanel(c *ui.Context, style *doc.Style, maxHeight float32
 							if a.beautify.Padding <= 0 {
 								a.beautify.Padding = 36
 							}
+							a.persistEditorPrefs()
 						}
 					}
 				})
 				if a.beautify.Preset != render.BeautifyNone {
-					a.slider(c, "beautify-padding", "外边距", float64(a.beautify.Padding), 16, 96, "px", func(v float64, _ bool) {
+					a.slider(c, "beautify-padding", "外边距", float64(a.beautify.Padding), 16, 96, "px", func(v float64, live bool) {
 						a.beautify.Padding = int(math.Round(v))
+						if !live {
+							a.persistEditorPrefs()
+						}
 					})
-					a.slider(c, "beautify-radius", "卡片圆角", a.beautify.Radius, 0, 32, "px", func(v float64, _ bool) {
+					a.slider(c, "beautify-radius", "卡片圆角", a.beautify.Radius, 0, 32, "px", func(v float64, live bool) {
 						a.beautify.Radius = v
+						if !live {
+							a.persistEditorPrefs()
+						}
 					})
-					ui.Checkbox(c.Key("beautify-shadow"), &a.beautify.Shadow, "添加柔和阴影")
+					if ui.Checkbox(c.Key("beautify-shadow"), &a.beautify.Shadow, "添加柔和阴影").Changed() {
+						a.persistEditorPrefs()
+					}
 				}
 			}
 		})

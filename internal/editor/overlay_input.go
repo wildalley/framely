@@ -3,6 +3,7 @@ package editor
 import (
 	"fmt"
 	"image"
+	"image/color"
 	"math"
 	"time"
 
@@ -353,6 +354,10 @@ func (s *pick) key(v *pickView, ev ui.InputEvent, w, h float64) bool {
 		if s.hover != v {
 			return false
 		}
+		if ev.Mods&ui.Shift != 0 {
+			s.colorFormat = (s.colorFormat + 1) % colorFormatCount
+			return true
+		}
 		s.copyColor(v, w, h)
 	case ui.KeyLeft, ui.KeyRight, ui.KeyUp, ui.KeyDown:
 		if !s.adjusting || s.active != v || s.dragging {
@@ -412,6 +417,8 @@ func (s *pick) colorInput(v *pickView, ev ui.InputEvent, w, h float64) bool {
 		switch ev.Key {
 		case ui.KeyEscape:
 			s.cancel()
+		case ui.KeyTab:
+			s.colorFormat = (s.colorFormat + 1) % colorFormatCount
 		case ui.KeyC, ui.KeyEnter:
 			s.copyColor(v, w, h)
 		default:
@@ -422,14 +429,61 @@ func (s *pick) colorInput(v *pickView, ev ui.InputEvent, w, h float64) bool {
 	return false
 }
 
-// copyColor puts the color under the pointer on the clipboard as #RRGGBB
-// and closes the picker.
+type colorFormat int
+
+const (
+	colorFormatHex colorFormat = iota
+	colorFormatRGB
+	colorFormatHSL
+	colorFormatCount
+)
+
+// formatPickedColor formats an RGB pixel in HEX, RGB, or HSL notation.
+func formatPickedColor(c color.RGBA, format colorFormat) string {
+	switch format {
+	case colorFormatRGB:
+		return fmt.Sprintf("rgb(%d, %d, %d)", c.R, c.G, c.B)
+	case colorFormatHSL:
+		h, s, l := rgbToHSL(c.R, c.G, c.B)
+		return fmt.Sprintf("hsl(%d, %d%%, %d%%)", h, s, l)
+	default:
+		return fmt.Sprintf("#%02X%02X%02X", c.R, c.G, c.B)
+	}
+}
+
+func rgbToHSL(r8, g8, b8 uint8) (int, int, int) {
+	r, g, b := float64(r8)/255, float64(g8)/255, float64(b8)/255
+	maxC := math.Max(r, math.Max(g, b))
+	minC := math.Min(r, math.Min(g, b))
+	l := (maxC + minC) / 2
+	d := maxC - minC
+	var h, s float64
+	if d > 0 {
+		s = d / (1 - math.Abs(2*l-1))
+		switch maxC {
+		case r:
+			h = math.Mod((g-b)/d, 6)
+		case g:
+			h = (b-r)/d + 2
+		default:
+			h = (r-g)/d + 4
+		}
+		h *= 60
+		if h < 0 {
+			h += 360
+		}
+	}
+	return int(math.Round(h)) % 360, int(math.Round(s * 100)), int(math.Round(l * 100))
+}
+
+// copyColor puts the color under the pointer on the clipboard in the active
+// color format and closes the picker.
 func (s *pick) copyColor(v *pickView, w, h float64) {
 	if s.hover != v {
 		return
 	}
-	if hex, ok := s.colorAt(v, s.pointer, w, h); ok {
-		writeColor(hex)
+	if _, formatted, ok := s.formattedColorAt(v, s.pointer, w, h); ok {
+		writeColor(formatted)
 		s.cancel()
 	}
 }
@@ -450,10 +504,15 @@ func (s *pick) pixelAt(v *pickView, p doc.Point, w, h float64) (image.Point, boo
 }
 
 func (s *pick) colorAt(v *pickView, p doc.Point, w, h float64) (string, bool) {
+	hex, _, ok := s.formattedColorAt(v, p, w, h)
+	return hex, ok
+}
+
+func (s *pick) formattedColorAt(v *pickView, p doc.Point, w, h float64) (hex, formatted string, ok bool) {
 	pt, ok := s.pixelAt(v, p, w, h)
 	if !ok {
-		return "", false
+		return "", "", false
 	}
 	c := s.full.RGBAAt(pt.X, pt.Y)
-	return fmt.Sprintf("#%02X%02X%02X", c.R, c.G, c.B), true
+	return fmt.Sprintf("#%02X%02X%02X", c.R, c.G, c.B), formatPickedColor(c, s.colorFormat), true
 }

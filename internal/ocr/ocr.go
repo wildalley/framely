@@ -91,8 +91,14 @@ func RecognizePrepared(ctx context.Context, prepare func(context.Context) (*imag
 	if err = ctx.Err(); err != nil {
 		return Result{}, err
 	}
-	grid := DetectTableGrid(img)
+	// Detect visual table gridlines concurrently with ONNX inference so grid
+	// scanning stays off the critical path while remaining ready for the Table tab.
+	gridCh := make(chan *TableGrid, 1)
+	go func() {
+		gridCh <- DetectTableGrid(img)
+	}()
 	result, err := sharedWorker.recognize(ctx, img, progress)
+	grid := <-gridCh
 	if err != nil {
 		return Result{}, err
 	}

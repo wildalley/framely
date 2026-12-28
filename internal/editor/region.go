@@ -137,26 +137,26 @@ func (p *imagePicker) point(x, y float32) image.Point {
 	return image.Pt(int(clamp(float64((x-r.X)/max(1, r.W))*float64(p.bounds.Dx()), 0, float64(p.bounds.Dx()))), int(clamp(float64((y-r.Y)/max(1, r.H))*float64(p.bounds.Dy()), 0, float64(p.bounds.Dy()))))
 }
 
-func (p *imagePicker) handles() map[doc.Handle]doc.Point {
+func (p *imagePicker) handles(buf *[8]handlePoint) []handlePoint {
 	r := p.selection()
 	if r.Empty() {
 		return nil
 	}
 	scale := float64(p.imageRect.W) / float64(p.bounds.Dx())
-	out := rectHandles(doc.Rect{X: float64(r.Min.X), Y: float64(r.Min.Y), W: float64(r.Dx()), H: float64(r.Dy())}, scale)
-	for h, v := range out {
-		v.X += float64(p.imageRect.X)
-		v.Y += float64(p.imageRect.Y)
-		out[h] = v
+	out := rectHandles(doc.Rect{X: float64(r.Min.X), Y: float64(r.Min.Y), W: float64(r.Dx()), H: float64(r.Dy())}, scale, buf)
+	for i := range out {
+		out[i].point.X += float64(p.imageRect.X)
+		out[i].point.Y += float64(p.imageRect.Y)
 	}
 	return out
 }
 func (p *imagePicker) handleAt(x, y float32) (doc.Handle, bool) {
+	var buf [8]handlePoint
 	closest, distance := doc.Handle(""), float64(handleRadius+3)
-	for h, v := range p.handles() {
-		d := math.Hypot(float64(x)-v.X, float64(y)-v.Y)
-		if d < distance || d == distance && (closest == "" || h < closest) {
-			closest, distance = h, d
+	for _, hp := range p.handles(&buf) {
+		d := math.Hypot(float64(x)-hp.point.X, float64(y)-hp.point.Y)
+		if d < distance || d == distance && (closest == "" || hp.handle < closest) {
+			closest, distance = hp.handle, d
 		}
 	}
 	return closest, closest != ""
@@ -336,8 +336,9 @@ func (p *imagePicker) view(c *ui.Context) {
 				painter.Fill(ui.Rect{X: at.X, Y: sy, W: sx - at.X, H: sh}, pickDim, 0)
 				painter.Fill(ui.Rect{X: sx + sw, Y: sy, W: at.X + at.W - sx - sw, H: sh}, pickDim, 0)
 				painter.Stroke(ui.Rect{X: sx, Y: sy, W: sw, H: sh}, c.Theme().Accent, 0, 2)
-				for _, v := range p.handles() {
-					handle := ui.Rect{X: r.X + float32(v.X) - 4, Y: r.Y + float32(v.Y) - 4, W: 8, H: 8}
+				var buf [8]handlePoint
+				for _, hp := range p.handles(&buf) {
+					handle := ui.Rect{X: r.X + float32(hp.point.X) - 4, Y: r.Y + float32(hp.point.Y) - 4, W: 8, H: 8}
 					painter.Fill(handle, ui.RGBA(255, 255, 255, 1), 2)
 					painter.Stroke(handle, c.Theme().Accent, 2, 2)
 				}

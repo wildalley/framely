@@ -63,31 +63,34 @@ func (a *App) toImage(x, y float32, zoom float64) doc.Point {
 	return doc.Point{X: float64(x) / zoom, Y: float64(y) / zoom}
 }
 
-// handles are the selection's handles at their place on the canvas, in
-// canvas DIPs.
-func handles(an *doc.Annotation, zoom float64) map[doc.Handle]doc.Point {
-	if an.Type == doc.ToolArrow {
-		e := an.End()
-		return map[doc.Handle]doc.Point{
-			doc.HandleStart: {X: an.X * zoom, Y: an.Y * zoom},
-			doc.HandleEnd:   {X: e.X * zoom, Y: e.Y * zoom},
-		}
-	}
-	b := an.Bounds()
-	return rectHandles(b, zoom)
+type handlePoint struct {
+	handle doc.Handle
+	point  doc.Point
 }
 
-func rectHandles(b doc.Rect, zoom float64) map[doc.Handle]doc.Point {
-	return map[doc.Handle]doc.Point{
-		doc.HandleNW: {X: b.X * zoom, Y: b.Y * zoom},
-		doc.HandleNE: {X: (b.X + b.W) * zoom, Y: b.Y * zoom},
-		doc.HandleSW: {X: b.X * zoom, Y: (b.Y + b.H) * zoom},
-		doc.HandleSE: {X: (b.X + b.W) * zoom, Y: (b.Y + b.H) * zoom},
-		doc.HandleN:  {X: (b.X + b.W/2) * zoom, Y: b.Y * zoom},
-		doc.HandleS:  {X: (b.X + b.W/2) * zoom, Y: (b.Y + b.H) * zoom},
-		doc.HandleW:  {X: b.X * zoom, Y: (b.Y + b.H/2) * zoom},
-		doc.HandleE:  {X: (b.X + b.W) * zoom, Y: (b.Y + b.H/2) * zoom},
+// handles writes the selection's handles in canvas DIPs into buf and returns
+// the active slice (2 for arrows, 8 for boxed annotations), avoiding heap map
+// allocations on every pointer move and paint frame.
+func handles(an *doc.Annotation, zoom float64, buf *[8]handlePoint) []handlePoint {
+	if an.Type == doc.ToolArrow {
+		e := an.End()
+		buf[0] = handlePoint{doc.HandleStart, doc.Point{X: an.X * zoom, Y: an.Y * zoom}}
+		buf[1] = handlePoint{doc.HandleEnd, doc.Point{X: e.X * zoom, Y: e.Y * zoom}}
+		return buf[:2]
 	}
+	return rectHandles(an.Bounds(), zoom, buf)
+}
+
+func rectHandles(b doc.Rect, zoom float64, buf *[8]handlePoint) []handlePoint {
+	buf[0] = handlePoint{doc.HandleNW, doc.Point{X: b.X * zoom, Y: b.Y * zoom}}
+	buf[1] = handlePoint{doc.HandleNE, doc.Point{X: (b.X + b.W) * zoom, Y: b.Y * zoom}}
+	buf[2] = handlePoint{doc.HandleSW, doc.Point{X: b.X * zoom, Y: (b.Y + b.H) * zoom}}
+	buf[3] = handlePoint{doc.HandleSE, doc.Point{X: (b.X + b.W) * zoom, Y: (b.Y + b.H) * zoom}}
+	buf[4] = handlePoint{doc.HandleN, doc.Point{X: (b.X + b.W/2) * zoom, Y: b.Y * zoom}}
+	buf[5] = handlePoint{doc.HandleS, doc.Point{X: (b.X + b.W/2) * zoom, Y: (b.Y + b.H) * zoom}}
+	buf[6] = handlePoint{doc.HandleW, doc.Point{X: b.X * zoom, Y: (b.Y + b.H/2) * zoom}}
+	buf[7] = handlePoint{doc.HandleE, doc.Point{X: (b.X + b.W) * zoom, Y: (b.Y + b.H/2) * zoom}}
+	return buf[:]
 }
 
 // handleAt returns the selection's handle under the pointer, if any.
@@ -96,11 +99,12 @@ func (a *App) handleAt(x, y float32, zoom float64) (doc.Handle, bool) {
 	if sel == nil {
 		return "", false
 	}
+	var buf [8]handlePoint
 	closest, distance := doc.Handle(""), float64(handleGrab)
-	for h, p := range handles(sel, zoom) {
-		d := math.Hypot(float64(x)-p.X, float64(y)-p.Y)
-		if d < distance || d == distance && (closest == "" || h < closest) {
-			closest, distance = h, d
+	for _, hp := range handles(sel, zoom, &buf) {
+		d := math.Hypot(float64(x)-hp.point.X, float64(y)-hp.point.Y)
+		if d < distance || d == distance && (closest == "" || hp.handle < closest) {
+			closest, distance = hp.handle, d
 		}
 	}
 	return closest, closest != ""
@@ -205,7 +209,7 @@ func (a *App) canvasInput(ev ui.InputEvent, zoom float64) bool {
 		return a.pointerDown(ev, zoom)
 	case ui.InputPointerMove:
 		if a.drag != nil {
-			a.dragTo(a.toImage(ev.X, ev.Y, zoom), false)
+			a.dragTo(a.toImage(ev.X, ev.Y, zoom), false, ev.Mods&ui.Shift != 0)
 			return true
 		}
 		a.hoverCursor = a.cursorAt(ev.X, ev.Y, zoom)
@@ -221,7 +225,7 @@ func (a *App) canvasInput(ev ui.InputEvent, zoom float64) bool {
 				}
 				return true
 			}
-			a.dragTo(a.toImage(ev.X, ev.Y, zoom), true)
+			a.dragTo(a.toImage(ev.X, ev.Y, zoom), true, ev.Mods&ui.Shift != 0)
 			a.finishDrag()
 			return true
 		}
@@ -314,7 +318,22 @@ func (a *App) clampMoveDelta(orig doc.Annotation, dx, dy float64) (float64, floa
 	return clamp(dx, loX, hiX), clamp(dy, loY, hiY)
 }
 
-func (a *App) dragTo(p doc.Point, final bool) {
+// snapAngle45 snaps the vector from start to end onto the nearest 45-degree
+// increment while clamping the endpoint within the image bounds.
+func (a *App) snapAngle45(start, end doc.Point) doc.Point {
+	dx, dy := end.X-start.X, end.Y-start.Y
+	if dx == 0 && dy == 0 {
+		return end
+	}
+	dist := math.Hypot(dx, dy)
+	angle := math.Round(math.Atan2(dy, dx)/(math.Pi/4)) * (math.Pi / 4)
+	return a.clampImagePoint(doc.Point{
+		X: start.X + dist*math.Cos(angle),
+		Y: start.Y + dist*math.Sin(angle),
+	})
+}
+
+func (a *App) dragTo(p doc.Point, final, constrain bool) {
 	w := a.working()
 	if w == nil {
 		return
@@ -332,6 +351,11 @@ func (a *App) dragTo(p doc.Point, final bool) {
 		dx, dy := cp.X-d.start.X, cp.Y-d.start.Y
 		switch {
 		case w.Type.Freehand():
+			if constrain {
+				snapped := a.snapAngle45(d.start, cp)
+				w.Points = []doc.Point{d.start, snapped}
+				return
+			}
 			last := w.Points[len(w.Points)-1]
 			if final {
 				if last != cp {
@@ -344,6 +368,10 @@ func (a *App) dragTo(p doc.Point, final bool) {
 				}
 			}
 		case w.Type == doc.ToolArrow:
+			if constrain {
+				cp = a.snapAngle45(d.start, cp)
+				dx, dy = cp.X-d.start.X, cp.Y-d.start.Y
+			}
 			w.SetEnd(cp)
 			w.Width, w.Height = dx, dy
 		case w.Type == doc.ToolText:
@@ -351,6 +379,19 @@ func (a *App) dragTo(p doc.Point, final bool) {
 			d := doc.StepDiameter(w.FontSize)
 			w.X, w.Y = cp.X-d/2, cp.Y-d/2
 		default:
+			if constrain && w.Type.Boxed() {
+				side := math.Max(math.Abs(dx), math.Abs(dy))
+				sx, sy := 1.0, 1.0
+				if dx < 0 {
+					sx = -1
+				}
+				if dy < 0 {
+					sy = -1
+				}
+				end := a.clampImagePoint(doc.Point{X: d.start.X + sx*side, Y: d.start.Y + sy*side})
+				side = math.Min(math.Abs(end.X-d.start.X), math.Abs(end.Y-d.start.Y))
+				dx, dy = sx*side, sy*side
+			}
 			w.Width, w.Height = dx, dy
 		}
 	}
@@ -514,8 +555,9 @@ func drawSelection(p *ui.Painter, r ui.Rect, an *doc.Annotation, zoom float64, a
 			Close().Cap(ui.ButtCap).Dash(0, 6, 4)
 		p.StrokePath(outline, 1.5, accent)
 	}
-	for _, h := range handles(an, zoom) {
-		cx, cy := r.X+float32(h.X), r.Y+float32(h.Y)
+	var buf [8]handlePoint
+	for _, h := range handles(an, zoom, &buf) {
+		cx, cy := r.X+float32(h.point.X), r.Y+float32(h.point.Y)
 		halo := (&ui.Path{}).Circle(cx, cy, handleRadius+1.5)
 		p.FillPath(halo, ui.RGBA(0, 0, 0, .16))
 		circle := (&ui.Path{}).Circle(cx, cy, handleRadius)

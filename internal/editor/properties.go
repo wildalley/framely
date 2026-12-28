@@ -127,6 +127,24 @@ func (a *App) styleBar(c *ui.Context, width float32) {
 				func(v float64) { a.changeStyle(func(s *doc.Style) { s.StrokeWidth = v }, false) })
 		}
 
+		// Text backdrop pill toggle for high-contrast legibility on busy screenshots.
+		if target == doc.ToolText {
+			on := style.TextBackdrop
+			b := ui.Toggle(c.Key("text-backdrop"), &on, "底色").Height(22).Padding(0, 7).Radius(5).FontSize(11).
+				Border(0, ui.Transparent).Shrink(0).Label("文字底色").Tooltip("为文字添加高对比底色胶囊，复杂背景更清晰")
+			if on {
+				b.Background(brand.Soft(c)).TextColor(brand.Ink(c)).Border(1, brand.Ink(c).Alpha(.18))
+			} else if b.Hovered() {
+				b.Background(t.SurfaceHover).TextColor(t.Text)
+			} else {
+				b.Background(ui.Transparent).TextColor(t.TextMuted)
+			}
+			if b.Changed() {
+				next := on
+				a.changeStyle(func(s *doc.Style) { s.TextBackdrop = next }, false)
+			}
+		}
+
 		// Step number stepper when a step badge is selected.
 		if sel != nil && sel.Type == doc.ToolStep {
 			a.stepStepper(c, sel.Step)
@@ -328,6 +346,7 @@ func (a *App) inlineSlider(c *ui.Context, key, label string, value, lo, hi float
 		if a.slidingKey == key && !held {
 			a.slidingKey = ""
 			a.history.End()
+			a.persistEditorPrefs()
 		}
 		if showValue {
 			ui.Textf(c, "%d%s", int(math.Round(value)), suffix).FontFeatures("tnum").FontSize(11).TextColor(c.Theme().TextMuted).Width(34).SingleLine().Shrink(0)

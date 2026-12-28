@@ -157,10 +157,62 @@ func TextSpan(a *doc.Annotation, text string) ui.Span {
 	return ui.Span{Text: text, Font: TextFont, Size: f(a.FontSize), Weight: 600, Color: Color(a.Color, a.Opacity)}
 }
 
+// isLightColor reports whether hex (#rrggbb) has high perceptual luminance.
+func isLightColor(hex string) bool {
+	if len(hex) != 7 || hex[0] != '#' {
+		return false
+	}
+	v, err := strconv.ParseUint(hex[1:], 16, 32)
+	if err != nil {
+		return false
+	}
+	r := float64(uint8(v>>16)) / 255
+	g := float64(uint8(v>>8)) / 255
+	b := float64(uint8(v)) / 255
+	return 0.2126*r+0.7152*g+0.0722*b >= 0.58
+}
+
 // DrawText draws text in the style of the text annotation a, one line per
-// line of text, LineHeight font sizes apart.
+// line of text, LineHeight font sizes apart. When TextBackdrop is enabled, a
+// high-contrast rounded pill is drawn behind the text block for legibility.
 func DrawText(p *ui.Painter, a *doc.Annotation, text string) {
-	for i, line := range doc.TextLines(text) {
+	lines := doc.TextLines(text)
+	if a.TextBackdrop {
+		var maxW float32
+		lastNonEmpty := -1
+		for i, line := range lines {
+			if line == "" {
+				continue
+			}
+			lastNonEmpty = i
+			w, _ := p.MeasureText(0, TextSpan(a, line))
+			if w > maxW {
+				maxW = w
+			}
+		}
+		if maxW > 0 && lastNonEmpty >= 0 {
+			padX := f(math.Max(6, a.FontSize*0.30))
+			padY := f(math.Max(3, a.FontSize*0.16))
+			lineH := f(a.FontSize * doc.LineHeight)
+			blockH := float32(lastNonEmpty)*lineH + f(a.FontSize*1.15)
+			radius := f(math.Max(5, a.FontSize*0.24))
+			pill := ui.Rect{
+				X: f(a.X) - padX,
+				Y: f(a.Y) - padY,
+				W: maxW + padX*2,
+				H: blockH + padY*2,
+			}
+			bg := ui.RGBA(255, 255, 255, float32(0.90*a.Opacity))
+			border := ui.RGBA(0, 0, 0, float32(0.14*a.Opacity))
+			if isLightColor(a.Color) {
+				bg = ui.RGBA(0x14, 0x16, 0x1a, float32(0.84*a.Opacity))
+				border = ui.RGBA(255, 255, 255, float32(0.20*a.Opacity))
+			}
+			p.Fill(pill, bg, radius)
+			p.Stroke(pill, border, radius, 1)
+		}
+	}
+	for i, line := range lines {
 		if line == "" {
 			continue
 		}
@@ -253,11 +305,28 @@ func (c *StrokeCache) pathFor(a *doc.Annotation) *ui.Path {
 	}
 	var path ui.Path
 	path.MoveTo(f(first.X), f(first.Y))
-	if n == 1 {
+	switch {
+	case n == 1:
 		path.LineTo(f(first.X)+0.01, f(first.Y))
-	}
-	for _, pt := range a.Points[1:] {
-		path.LineTo(f(pt.X), f(pt.Y))
+	case n == 2:
+		path.LineTo(f(last.X), f(last.Y))
+	default:
+		// Quadratic Bézier midpoint smoothing elevated to exact cubic segments
+		// so rapid freehand strokes render smoothly while 2-point Shift lines
+		// remain crisp straight segments.
+		prev := first
+		for i := 1; i < n-1; i++ {
+			ctrl := a.Points[i]
+			next := a.Points[i+1]
+			mid := doc.Point{X: (ctrl.X + next.X) / 2, Y: (ctrl.Y + next.Y) / 2}
+			c1x := prev.X + (2.0/3.0)*(ctrl.X-prev.X)
+			c1y := prev.Y + (2.0/3.0)*(ctrl.Y-prev.Y)
+			c2x := mid.X + (2.0/3.0)*(ctrl.X-mid.X)
+			c2y := mid.Y + (2.0/3.0)*(ctrl.Y-mid.Y)
+			path.CubeTo(f(c1x), f(c1y), f(c2x), f(c2y), f(mid.X), f(mid.Y))
+			prev = mid
+		}
+		path.LineTo(f(last.X), f(last.Y))
 	}
 	if c != nil && a.ID != "" {
 		if c.entries == nil {
@@ -411,9 +480,10 @@ func Blur(img *image.RGBA) *image.RGBA {
 	}
 	radius := max(4, min(20, int(math.Round(float64(min(w, h))/36))))
 	bufB := image.NewRGBA(image.Rect(0, 0, w, h))
+	sums := make([][4]uint32, w)
 	for range 3 {
 		boxBlurH(bufA, bufB, radius)
-		boxBlurV(bufB, bufA, radius)
+		boxBlurV(bufB, bufA, radius, sums)
 	}
 	return bufA
 }
@@ -448,33 +518,41 @@ func boxBlurH(src, dst *image.RGBA, r int) {
 	}
 }
 
-func boxBlurV(src, dst *image.RGBA, r int) {
+func boxBlurV(src, dst *image.RGBA, r int, sums [][4]uint32) {
 	w, h := src.Rect.Dx(), src.Rect.Dy()
+	if w == 0 || h == 0 {
+		return
+	}
 	span := uint32(r*2 + 1)
-	for x := range w {
-		var sr, sg, sb, sa uint32
-		for i := -r; i <= r; i++ {
-			y := max(0, min(h-1, i))
-			off := y*src.Stride + x*4
-			sr += uint32(src.Pix[off])
-			sg += uint32(src.Pix[off+1])
-			sb += uint32(src.Pix[off+2])
-			sa += uint32(src.Pix[off+3])
+	clear(sums[:w])
+	for i := -r; i <= r; i++ {
+		y := max(0, min(h-1, i))
+		row := src.Pix[y*src.Stride : y*src.Stride+w*4]
+		for x := range w {
+			p := row[x*4 : x*4+4]
+			s := &sums[x]
+			s[0] += uint32(p[0])
+			s[1] += uint32(p[1])
+			s[2] += uint32(p[2])
+			s[3] += uint32(p[3])
 		}
-		for y := range h {
-			doff := y*dst.Stride + x*4
-			dst.Pix[doff] = uint8(sr / span)
-			dst.Pix[doff+1] = uint8(sg / span)
-			dst.Pix[doff+2] = uint8(sb / span)
-			dst.Pix[doff+3] = uint8(sa / span)
-			remY := max(0, y-r)
-			addY := min(h-1, y+r+1)
-			ro := remY*src.Stride + x*4
-			ao := addY*src.Stride + x*4
-			sr = sr - uint32(src.Pix[ro]) + uint32(src.Pix[ao])
-			sg = sg - uint32(src.Pix[ro+1]) + uint32(src.Pix[ao+1])
-			sb = sb - uint32(src.Pix[ro+2]) + uint32(src.Pix[ao+2])
-			sa = sa - uint32(src.Pix[ro+3]) + uint32(src.Pix[ao+3])
+	}
+	for y := range h {
+		dRow := dst.Pix[y*dst.Stride : y*dst.Stride+w*4]
+		remY := max(0, y-r)
+		addY := min(h-1, y+r+1)
+		remRow := src.Pix[remY*src.Stride : remY*src.Stride+w*4]
+		addRow := src.Pix[addY*src.Stride : addY*src.Stride+w*4]
+		for x := range w {
+			s := &sums[x]
+			d := dRow[x*4 : x*4+4]
+			d[0], d[1], d[2], d[3] = uint8(s[0]/span), uint8(s[1]/span), uint8(s[2]/span), uint8(s[3]/span)
+			pr := remRow[x*4 : x*4+4]
+			pa := addRow[x*4 : x*4+4]
+			s[0] = s[0] - uint32(pr[0]) + uint32(pa[0])
+			s[1] = s[1] - uint32(pr[1]) + uint32(pa[1])
+			s[2] = s[2] - uint32(pr[2]) + uint32(pa[2])
+			s[3] = s[3] - uint32(pr[3]) + uint32(pa[3])
 		}
 	}
 }

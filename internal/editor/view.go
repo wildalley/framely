@@ -76,6 +76,8 @@ func ShortcutRows() [][2]string {
 		[2]string{mod + "+0", "100%"},
 		[2]string{mod + "+滚轮 / 触控板捏合", "缩放"},
 		[2]string{mod + "+D", "复制所选标注"},
+		[2]string{"方向键 / Shift+方向键", "微调所选标注位置（1px / 10px）"},
+		[2]string{"Shift+拖动绘制", "约束正方形 / 正圆 / 45° 直线箭头"},
 		[2]string{"Delete / Backspace", "删除所选标注"},
 		[2]string{"Alt+左键拖动", "任意工具下移动图片窗口"},
 		[2]string{"钉图 拖动 / 滚轮 / 双击", "移动窗口 / 缩放 / 返回编辑"},
@@ -312,6 +314,41 @@ func (a *App) shortcuts(c *ui.Context) {
 	if a.image == nil || a.pinned {
 		return // A pinned image has no tools.
 	}
+	if a.selected != "" && a.panel == PanelNone {
+		step := 1.0
+		if c.Shortcut(ui.Shift, ui.KeyLeft) {
+			a.nudgeSelected(-10, 0)
+			return
+		}
+		if c.Shortcut(ui.Shift, ui.KeyRight) {
+			a.nudgeSelected(10, 0)
+			return
+		}
+		if c.Shortcut(ui.Shift, ui.KeyUp) {
+			a.nudgeSelected(0, -10)
+			return
+		}
+		if c.Shortcut(ui.Shift, ui.KeyDown) {
+			a.nudgeSelected(0, 10)
+			return
+		}
+		if c.Shortcut(0, ui.KeyLeft) {
+			a.nudgeSelected(-step, 0)
+			return
+		}
+		if c.Shortcut(0, ui.KeyRight) {
+			a.nudgeSelected(step, 0)
+			return
+		}
+		if c.Shortcut(0, ui.KeyUp) {
+			a.nudgeSelected(0, -step)
+			return
+		}
+		if c.Shortcut(0, ui.KeyDown) {
+			a.nudgeSelected(0, step)
+			return
+		}
+	}
 	if c.Shortcut(0, ui.KeyC) {
 		a.startCrop()
 		return
@@ -408,6 +445,23 @@ func (a *App) duplicateSelected() {
 	a.history.Commit(next)
 	a.selected = copy.ID
 	a.styleHidden = false
+}
+
+func (a *App) nudgeSelected(dx, dy float64) {
+	if a.selected == "" {
+		return
+	}
+	a.finishEditing()
+	list := a.history.Present()
+	i := doc.IndexOf(list, a.selected)
+	if i < 0 {
+		return
+	}
+	cdx, cdy := a.clampMoveDelta(list[i], dx, dy)
+	if cdx == 0 && cdy == 0 {
+		return
+	}
+	a.history.Commit(doc.Replace(list, i, list[i].Moved(cdx, cdy)))
 }
 
 func (a *App) moveLayer(dir int) {
@@ -812,6 +866,7 @@ func (a *App) imageMenu(m *ui.Menu) {
 		}
 		if m.Item(label).Disabled(a.busy).Chosen() {
 			a.exportFormat = format
+			a.persistEditorPrefs()
 			a.Export()
 		}
 	}
@@ -819,6 +874,7 @@ func (a *App) imageMenu(m *ui.Menu) {
 		for _, quality := range []int{60, 80, 92, 100} {
 			if m.Item(fmt.Sprintf("%d%%", quality)).Radio(int(math.Round(a.exportQuality*100)) == quality).Chosen() {
 				a.exportQuality = float64(quality) / 100
+				a.persistEditorPrefs()
 			}
 		}
 	})

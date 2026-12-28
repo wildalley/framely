@@ -58,6 +58,97 @@ type Config struct {
 	// SkippedUpdateVersion suppresses passive update notifications for a
 	// version the user explicitly chose to skip.
 	SkippedUpdateVersion string `json:"skippedUpdateVersion,omitempty"`
+	// Editor remembers last-used annotation tool styles and export defaults.
+	Editor EditorPrefs `json:"editor,omitempty"`
+}
+
+// ToolStylePrefs stores persisted per-tool annotation defaults.
+type ToolStylePrefs struct {
+	Color        string  `json:"color,omitempty"`
+	StrokeWidth  float64 `json:"strokeWidth,omitempty"`
+	Opacity      float64 `json:"opacity,omitempty"`
+	FontSize     float64 `json:"fontSize,omitempty"`
+	CornerRatio  float64 `json:"cornerRatio,omitempty"`
+	Blur         bool    `json:"blur,omitempty"`
+	TextBackdrop bool    `json:"textBackdrop,omitempty"`
+}
+
+// ToolStylesPrefs stores persisted per-tool annotation defaults as a
+// comparable value struct so Config remains directly comparable and race-free.
+type ToolStylesPrefs struct {
+	Rectangle     ToolStylePrefs `json:"rectangle,omitempty"`
+	Ellipse       ToolStylePrefs `json:"ellipse,omitempty"`
+	Arrow         ToolStylePrefs `json:"arrow,omitempty"`
+	Pen           ToolStylePrefs `json:"pen,omitempty"`
+	Highlighter   ToolStylePrefs `json:"highlighter,omitempty"`
+	AreaHighlight ToolStylePrefs `json:"areaHighlight,omitempty"`
+	Text          ToolStylePrefs `json:"text,omitempty"`
+	Step          ToolStylePrefs `json:"step,omitempty"`
+	Mosaic        ToolStylePrefs `json:"mosaic,omitempty"`
+}
+
+// Get returns the saved style for tool key, if any field was persisted.
+func (t ToolStylesPrefs) Get(tool string) (ToolStylePrefs, bool) {
+	var v ToolStylePrefs
+	switch tool {
+	case "rectangle":
+		v = t.Rectangle
+	case "ellipse":
+		v = t.Ellipse
+	case "arrow":
+		v = t.Arrow
+	case "pen":
+		v = t.Pen
+	case "highlighter":
+		v = t.Highlighter
+	case "area-highlight":
+		v = t.AreaHighlight
+	case "text":
+		v = t.Text
+	case "step":
+		v = t.Step
+	case "mosaic":
+		v = t.Mosaic
+	default:
+		return ToolStylePrefs{}, false
+	}
+	return v, v != (ToolStylePrefs{})
+}
+
+// Set stores the style for tool key.
+func (t *ToolStylesPrefs) Set(tool string, v ToolStylePrefs) {
+	switch tool {
+	case "rectangle":
+		t.Rectangle = v
+	case "ellipse":
+		t.Ellipse = v
+	case "arrow":
+		t.Arrow = v
+	case "pen":
+		t.Pen = v
+	case "highlighter":
+		t.Highlighter = v
+	case "area-highlight":
+		t.AreaHighlight = v
+	case "text":
+		t.Text = v
+	case "step":
+		t.Step = v
+	case "mosaic":
+		t.Mosaic = v
+	}
+}
+
+// EditorPrefs remembers last-used annotation styles and export preferences
+// across screenshot windows.
+type EditorPrefs struct {
+	ToolStyles       ToolStylesPrefs `json:"toolStyles,omitempty"`
+	ExportFormat     string          `json:"exportFormat,omitempty"`
+	ExportQuality    float64         `json:"exportQuality,omitempty"`
+	BeautifyPreset   string          `json:"beautifyPreset,omitempty"`
+	BeautifyPad      int             `json:"beautifyPadding,omitempty"`
+	BeautifyRadius   float64         `json:"beautifyRadius,omitempty"`
+	BeautifyNoShadow bool            `json:"beautifyNoShadow,omitempty"`
 }
 
 const (

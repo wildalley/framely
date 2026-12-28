@@ -172,6 +172,25 @@ func (a *App) SetPinOpacity(v float64) {
 // PinOpacity reports the current pinned window opacity.
 func (a *App) PinOpacity() float64 { return a.pinOpacity }
 
+// Pinned reports whether this window is currently a pinned floating image.
+func (a *App) Pinned() bool { return !a.closed && a.pinned }
+
+// HideWindow hides the image window without destroying its contents.
+func (a *App) HideWindow() {
+	if a.closed || a.win == nil {
+		return
+	}
+	a.win.Hide()
+}
+
+// ShowWindow restores a previously hidden image window.
+func (a *App) ShowWindow() {
+	if a.closed || a.win == nil {
+		return
+	}
+	a.win.Show()
+}
+
 // ClickThrough reports whether this pinned image passes pointer events through.
 func (a *App) ClickThrough() bool { return a.pinned && a.clickThrough }
 
