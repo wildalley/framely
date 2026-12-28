@@ -47,6 +47,10 @@ type application struct {
 	captureItem               *mygo.MenuItem
 	closeAllItem              *mygo.MenuItem
 	captureBusy               bool
+	captureCountdownLeft      int
+	captureCountdownWin       *mygo.Window
+	captureCountdownCancel    context.CancelFunc
+	pinsHidden                bool
 	trayRecording             bool
 	openingDialog             bool
 	scroll                    *scrollWindow
@@ -282,6 +286,7 @@ func (s *application) showPicture(picture editor.Picture, target *mygo.Rectangle
 	image.OnOCRResult = s.showOCR
 	image.OnOCRStart = s.startOCR
 	image.OnOCRTableStart = s.startOCRTable
+	image.OnEditorPrefs = s.saveEditorPrefs
 	image.OnPinState = s.refreshTray
 	image.OnClosed = func() {
 		if i := slices.Index(s.images, image); i >= 0 {
@@ -424,6 +429,21 @@ func (s *application) applySettings(ctx context.Context, next config.Config, app
 			s.bindingResult(description, err)
 			done(err)
 		})
+	})
+}
+
+// saveEditorPrefs persists the latest editor tool styles and export defaults
+// off the UI thread so future screenshot windows remember the user's setup.
+func (s *application) saveEditorPrefs(prefs config.EditorPrefs) {
+	s.cfg.Editor = prefs
+	if s.settings != nil {
+		s.settings.draft.Editor = prefs
+	}
+	snapshot := s.cfg
+	s.worker(func() {
+		if err := snapshot.Save(); err != nil {
+			log.Printf(brand.Name+": save editor prefs: %v", err)
+		}
 	})
 }
 

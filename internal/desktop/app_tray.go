@@ -32,7 +32,13 @@ func (s *application) shortcutsChanged() {
 
 // trayItems is shared by the native tray and its interaction regression tests.
 func (s *application) trayItems() []*mygo.MenuItem {
-	s.captureItem = &mygo.MenuItem{ID: "capture", Label: "截图", Click: func(*mygo.MenuItem, *mygo.Window) { s.Capture() }}
+	s.captureItem = &mygo.MenuItem{ID: "capture", Label: "截图", Click: func(*mygo.MenuItem, *mygo.Window) {
+		if s.captureCountdownLeft > 0 {
+			s.cancelCaptureCountdown()
+			return
+		}
+		s.Capture()
+	}}
 	s.closeAllItem = &mygo.MenuItem{
 		ID: "close-all-images", Label: "关闭所有贴图", Hidden: true,
 		Click: func(*mygo.MenuItem, *mygo.Window) { s.closeAllImages() },
@@ -41,6 +47,10 @@ func (s *application) trayItems() []*mygo.MenuItem {
 		{ID: "record-status", Label: "", Hidden: true, Disabled: true},
 		// Start something.
 		s.captureItem,
+		{ID: "capture-delayed", Label: "延时截图", Submenu: []*mygo.MenuItem{
+			{ID: "capture-delay-3", Label: "3 秒后截图", Click: func(*mygo.MenuItem, *mygo.Window) { s.CaptureDelayed(3) }},
+			{ID: "capture-delay-5", Label: "5 秒后截图", Click: func(*mygo.MenuItem, *mygo.Window) { s.CaptureDelayed(5) }},
+		}},
 		{ID: "repeat-capture", Label: "重复上次区域", Disabled: true, Click: func(*mygo.MenuItem, *mygo.Window) { s.RepeatCapture() }},
 		{ID: "scroll-capture", Label: "长截图…", Disabled: !capture.ScrollingSupported(), Click: func(*mygo.MenuItem, *mygo.Window) { s.showScroll() }},
 		{ID: "record-start", Label: "开始录屏…", Click: func(*mygo.MenuItem, *mygo.Window) { s.RecordWithActivation("") }},
@@ -77,6 +87,9 @@ func (s *application) trayItems() []*mygo.MenuItem {
 				}
 			}
 		}},
+		{ID: "toggle-pins-visibility", Label: "隐藏所有钉图", Hidden: true, Click: func(*mygo.MenuItem, *mygo.Window) {
+			s.toggleAllPinsVisibility()
+		}},
 		s.closeAllItem,
 		mygo.Separator(),
 		{ID: "update-available", Label: "", Hidden: true, Click: func(*mygo.MenuItem, *mygo.Window) { s.showSettingsTab(1, "") }},
@@ -86,10 +99,37 @@ func (s *application) trayItems() []*mygo.MenuItem {
 }
 
 func (s *application) closeAllImages() {
+	s.pinsHidden = false
 	list := slices.Clone(s.images)
 	for _, img := range list {
 		img.Close()
 	}
+}
+
+func (s *application) toggleAllPinsVisibility() {
+	pinCount := 0
+	for _, img := range s.images {
+		if img.Pinned() {
+			pinCount++
+		}
+	}
+	if pinCount == 0 {
+		s.pinsHidden = false
+		s.refreshTray()
+		return
+	}
+	s.pinsHidden = !s.pinsHidden
+	for _, img := range s.images {
+		if !img.Pinned() {
+			continue
+		}
+		if s.pinsHidden {
+			img.HideWindow()
+		} else {
+			img.ShowWindow()
+		}
+	}
+	s.refreshTray()
 }
 
 func (s *application) createTray() {
@@ -152,6 +192,9 @@ func (s *application) refreshTray() {
 	if s.captureBusy {
 		label = "正在截图…"
 	}
+	if s.captureCountdownLeft > 0 {
+		label = fmt.Sprintf("取消截图倒计时（%d 秒）", s.captureCountdownLeft)
+	}
 	if videoActive {
 		label = "截图（录屏中不可用）"
 	}
@@ -159,8 +202,11 @@ func (s *application) refreshTray() {
 		label = "完成长截图"
 	}
 	s.captureItem.SetLabel(label)
-	s.captureItem.SetEnabled(!s.captureBusy || s.scroll != nil && s.scroll.running)
+	s.captureItem.SetEnabled(!s.captureBusy || s.captureCountdownLeft > 0 || s.scroll != nil && s.scroll.running)
 	idle := !s.captureBusy && !videoActive && (s.scroll == nil || !s.scroll.running)
+	if item := s.menu.ItemByID("capture-delayed"); item != nil {
+		item.SetEnabled(idle)
+	}
 	s.menu.ItemByID("repeat-capture").SetEnabled(idle && ownPicker() && editor.HasLastPick())
 	s.menu.ItemByID("color-picker").SetEnabled(idle && ownPicker())
 	longActive := s.scroll != nil && (s.scroll.loading || s.scroll.busy || s.scroll.running)
@@ -172,6 +218,25 @@ func (s *application) refreshTray() {
 		s.closeAllItem.SetVisible(count > 0 && !longActive)
 		if count > 0 {
 			s.closeAllItem.SetLabel(fmt.Sprintf("关闭所有贴图（%d）", count))
+		}
+	}
+	if item := s.menu.ItemByID("toggle-pins-visibility"); item != nil {
+		pinCount := 0
+		for _, img := range s.images {
+			if img.Pinned() {
+				pinCount++
+			}
+		}
+		if pinCount == 0 {
+			s.pinsHidden = false
+		}
+		item.SetVisible(pinCount > 0 && !longActive)
+		if pinCount > 0 {
+			if s.pinsHidden {
+				item.SetLabel(fmt.Sprintf("恢复所有钉图（%d）", pinCount))
+			} else {
+				item.SetLabel(fmt.Sprintf("隐藏所有钉图（%d）", pinCount))
+			}
 		}
 	}
 	if item := s.menu.ItemByID("cancel-click-through"); item != nil {

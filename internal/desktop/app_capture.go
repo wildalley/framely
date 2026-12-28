@@ -157,7 +157,7 @@ func (s *application) captureWithActivation(token string, mode captureMode) {
 			if err != nil {
 				return editor.Picture{}, nil, "", err
 			}
-			_, err = editor.PickScreen(ctx, full, displays, token, editor.PickOptions{Color: true, Hint: "移动鼠标取色 · 点击或 C 复制颜色值 · Esc 取消"})
+			_, err = editor.PickScreen(ctx, full, displays, token, editor.PickOptions{Color: true, Hint: "移动鼠标取色 · 点击或 C 复制 · Tab 切换 HEX/RGB/HSL · Esc 取消"})
 			if err == nil {
 				err = capture.ErrCancelled // The color is on the clipboard; nothing opens.
 			}
