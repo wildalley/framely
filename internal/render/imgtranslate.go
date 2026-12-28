@@ -87,12 +87,12 @@ func GroupTextBlocks(lines []ocr.Line, bounds image.Rectangle) []TextBlock {
 	})
 
 	type cluster struct {
-		items   []lineGeom
-		rect    image.Rectangle
-		last    image.Rectangle
-		sumH    float64
-		sumAng  float64
-		angCnt  int
+		items  []lineGeom
+		rect   image.Rectangle
+		last   image.Rectangle
+		sumH   float64
+		sumAng float64
+		angCnt int
 	}
 	var clusters []*cluster
 	for _, g := range geoms {

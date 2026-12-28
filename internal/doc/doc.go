@@ -47,21 +47,21 @@ type Point struct {
 // Annotation is one editable object. Its JSON matches the project files the
 // previous (web) editor wrote, so old projects keep opening.
 type Annotation struct {
-	ID          string   `json:"id"`
-	Type        Tool     `json:"type"`
-	X           float64  `json:"x"`
-	Y           float64  `json:"y"`
-	Width       float64  `json:"width"`
-	Height      float64  `json:"height"`
-	EndX        *float64 `json:"endX,omitempty"`
-	EndY        *float64 `json:"endY,omitempty"`
-	Points      []Point  `json:"points,omitempty"`
-	Text        *string  `json:"text,omitempty"`
-	Step        int      `json:"step,omitempty"`
-	Color       string   `json:"color"`
-	Fill        string   `json:"fill"`
-	StrokeWidth float64  `json:"strokeWidth"`
-	Opacity     float64  `json:"opacity"`
+	ID           string   `json:"id"`
+	Type         Tool     `json:"type"`
+	X            float64  `json:"x"`
+	Y            float64  `json:"y"`
+	Width        float64  `json:"width"`
+	Height       float64  `json:"height"`
+	EndX         *float64 `json:"endX,omitempty"`
+	EndY         *float64 `json:"endY,omitempty"`
+	Points       []Point  `json:"points,omitempty"`
+	Text         *string  `json:"text,omitempty"`
+	Step         int      `json:"step,omitempty"`
+	Color        string   `json:"color"`
+	Fill         string   `json:"fill"`
+	StrokeWidth  float64  `json:"strokeWidth"`
+	Opacity      float64  `json:"opacity"`
 	FontSize     float64  `json:"fontSize"`
 	CornerRatio  *float64 `json:"cornerRatio,omitempty"`
 	Blur         bool     `json:"blur,omitempty"`

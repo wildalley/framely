@@ -88,10 +88,10 @@ type pick struct {
 	space          bool // Space held: the drag moves the region
 	// adjusting: a released region on active that can still move and
 	// resize, held in sel, until an action confirms it.
-	adjusting bool
-	sel       doc.Rect
-	drag      pickDrag
-	handle    int
+	adjusting   bool
+	sel         doc.Rect
+	drag        pickDrag
+	handle      int
 	pointer     doc.Point
 	hover       *pickView
 	colorFormat colorFormat
