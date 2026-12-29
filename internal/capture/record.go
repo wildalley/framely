@@ -18,7 +18,7 @@ const (
 	recordingAudioMask = RecordingPlayback | RecordingMicrophone
 )
 
-func RecordingAudioSupported() bool { return runtime.GOOS == "linux" }
+func RecordingAudioSupported() bool { return runtime.GOOS == "linux" || runtime.GOOS == "windows" }
 
 type RecordingOptions struct {
 	Path           string

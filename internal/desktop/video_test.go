@@ -116,7 +116,7 @@ func TestVideoAudioControlsDefaultToPlaybackOnly(t *testing.T) {
 
 func TestSavedRecordingSeparatesResultFromAudioOptions(t *testing.T) {
 	if !capture.RecordingAudioSupported() {
-		t.Skip("recording audio is Linux-specific")
+		t.Skip("recording audio is unsupported on this platform")
 	}
 	v := newVideoWindow(&application{}, context.Background(), func() {})
 	v.path = "/home/user/Videos/finished.mp4"
@@ -263,7 +263,7 @@ func TestRecordBarLongTimerAndSavingState(t *testing.T) {
 
 func TestRecordBarTogglesMicrophoneForCurrentRecording(t *testing.T) {
 	if !capture.RecordingAudioSupported() {
-		t.Skip("recording audio is Linux-specific")
+		t.Skip("recording audio is unsupported on this platform")
 	}
 	v := newVideoWindow(&application{}, context.Background(), func() {})
 	v.running, v.status.ElapsedMS = true, 37_425_000

@@ -26,8 +26,13 @@
 #include <vector>
 #include "frame_protocol.h"
 #ifdef SCREENPIN_RECORD
+#include <mmreg.h>
+#include <mmdeviceapi.h>
+#include <audioclient.h>
+#include <future>
 #include "../media/recorder.h"
 static int64_t recordNow(){return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();}
+static constexpr GUID kSubFormatIEEEFloat={0x00000003,0x0000,0x0010,{0x80,0x00,0x00,0xaa,0x00,0x38,0x9b,0x71}};
 #endif
 
 using namespace winrt;
@@ -56,12 +61,115 @@ static std::vector<Monitor> monitors() {
     for(auto& m:list)m.underMouse=m.handle==under;return list;
 }
 
+#ifdef SCREENPIN_RECORD
+// Captures system playback (WASAPI loopback) or default microphone as 48 kHz
+// stereo float32 via Windows' built-in shared-mode converter and feeds sp_recorder.
+struct WasapiCapture {
+    std::mutex lifecycleMutex;
+    std::atomic<bool> stopFlag{false};
+    std::atomic<bool> paused{false};
+    std::thread worker;
+    bool running=false;
+
+    bool start(unsigned source,std::shared_ptr<sp_recorder> rec) {
+        std::lock_guard<std::mutex> guard(lifecycleMutex);
+        if(running)return true;
+        stopFlag=false;
+        std::promise<bool> ready;
+        auto fut=ready.get_future();
+        worker=std::thread([this,source,rec,ready=std::move(ready)]() mutable {
+            HRESULT co=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+            auto finishInit=[&](bool ok){ready.set_value(ok);};
+            com_ptr<IMMDeviceEnumerator> enumerator;
+            com_ptr<IMMDevice> device;
+            com_ptr<IAudioClient> client;
+            com_ptr<IAudioCaptureClient> capture;
+            bool playback=(source==SP_AUDIO_PLAYBACK);
+            HRESULT hr=CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_ALL,__uuidof(IMMDeviceEnumerator),enumerator.put_void());
+            if(SUCCEEDED(hr))hr=enumerator->GetDefaultAudioEndpoint(playback?eRender:eCapture,eConsole,device.put());
+            if(SUCCEEDED(hr))hr=device->Activate(__uuidof(IAudioClient),CLSCTX_ALL,nullptr,client.put_void());
+            WAVEFORMATEXTENSIBLE fmt{};
+            fmt.Format.wFormatTag=WAVE_FORMAT_EXTENSIBLE;
+            fmt.Format.nChannels=SP_AUDIO_CHANNELS;
+            fmt.Format.nSamplesPerSec=SP_AUDIO_RATE;
+            fmt.Format.wBitsPerSample=32;
+            fmt.Format.nBlockAlign=SP_AUDIO_CHANNELS*sizeof(float);
+            fmt.Format.nAvgBytesPerSec=SP_AUDIO_RATE*fmt.Format.nBlockAlign;
+            fmt.Format.cbSize=sizeof(WAVEFORMATEXTENSIBLE)-sizeof(WAVEFORMATEX);
+            fmt.Samples.wValidBitsPerSample=32;
+            fmt.dwChannelMask=SPEAKER_FRONT_LEFT|SPEAKER_FRONT_RIGHT;
+            fmt.SubFormat=kSubFormatIEEEFloat;
+            DWORD streamFlags=AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM|AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+            if(playback)streamFlags|=AUDCLNT_STREAMFLAGS_LOOPBACK;
+            if(SUCCEEDED(hr))hr=client->Initialize(AUDCLNT_SHAREMODE_SHARED,streamFlags,1000000,0,reinterpret_cast<const WAVEFORMATEX*>(&fmt),nullptr);
+            if(SUCCEEDED(hr))hr=client->GetService(__uuidof(IAudioCaptureClient),capture.put_void());
+            if(SUCCEEDED(hr))hr=client->Start();
+            if(FAILED(hr)){
+                finishInit(false);
+                if(SUCCEEDED(co))CoUninitialize();
+                return;
+            }
+            finishInit(true);
+            std::vector<float> silence;
+            while(!stopFlag.load(std::memory_order_relaxed)) {
+                UINT32 packetFrames=0;
+                if(FAILED(capture->GetNextPacketSize(&packetFrames)))break;
+                if(packetFrames==0){std::this_thread::sleep_for(std::chrono::milliseconds(5));continue;}
+                while(packetFrames>0&&!stopFlag.load(std::memory_order_relaxed)) {
+                    BYTE* data=nullptr;UINT32 frames=0;DWORD flags=0;
+                    if(FAILED(capture->GetBuffer(&data,&frames,&flags,nullptr,nullptr)))break;
+                    if(frames>0&&!paused.load(std::memory_order_relaxed)) {
+                        const float* samples=nullptr;
+                        if(flags&AUDCLNT_BUFFERFLAGS_SILENT) {
+                            size_t need=static_cast<size_t>(frames)*SP_AUDIO_CHANNELS;
+                            if(silence.size()<need)silence.assign(need,0.0f);
+                            samples=silence.data();
+                        } else if(data) {
+                            samples=reinterpret_cast<const float*>(data);
+                        }
+                        if(samples) {
+                            std::lock_guard<std::mutex> lock(outputMutex);
+                            if(sp_record_active(rec.get()))sp_record_audio(rec.get(),source,samples,static_cast<int>(frames));
+                        }
+                    }
+                    capture->ReleaseBuffer(frames);
+                    if(FAILED(capture->GetNextPacketSize(&packetFrames)))break;
+                }
+            }
+            client->Stop();
+            capture=nullptr;client=nullptr;device=nullptr;enumerator=nullptr;
+            if(SUCCEEDED(co))CoUninitialize();
+        });
+        if(!fut.get()) {
+            if(worker.joinable())worker.join();
+            return false;
+        }
+        running=true;
+        return true;
+    }
+
+    // Must be called without holding outputMutex to avoid deadlocking the audio thread.
+    void stop() {
+        std::lock_guard<std::mutex> guard(lifecycleMutex);
+        stopFlag=true;
+        if(worker.joinable())worker.join();
+        running=false;
+    }
+
+    void setPaused(bool p){paused=p;}
+};
+#endif
+
 struct InputControl {
 #ifdef SCREENPIN_RECORD
     std::shared_ptr<sp_recorder> recording;
     bool recordingStarted=false;
     int fps=60;
+    unsigned audioFlags=0;
     int64_t statusSent=0;
+    WasapiCapture playbackAudio;
+    WasapiCapture micAudio;
+    void stopAudio(){playbackAudio.stop();micAudio.stop();}
 #endif
     RECT monitor; HMONITOR handle; DWORD owner; HWND target=nullptr; POINT last{};
     std::chrono::steady_clock::time_point lastScrollAt{};
@@ -123,6 +231,7 @@ int main(int argc,char** argv) {
             else if(std::string(argv[i])=="--fps")recording.fps=std::atoi(argv[i+1]);
             else if(std::string(argv[i])=="--max-edge")recording.max_edge=std::atoi(argv[i+1]);
             else if(std::string(argv[i])=="--codec")recording.codec=argv[i+1];
+            else if(std::string(argv[i])=="--audio")recording.audio=static_cast<unsigned>(std::strtoul(argv[i+1],nullptr,10));
 #endif
             else return 2;}
         if(protocol!=1&&protocol!=2)return 2;
@@ -152,6 +261,7 @@ int main(int argc,char** argv) {
         control->recording=std::shared_ptr<sp_recorder>(sp_record_new(recording),sp_record_free);
         if(!control->recording)throw std::runtime_error("Invalid recording options");
         control->fps=recording.fps;
+        control->audioFlags=recording.audio;
         try{session.IsCursorCaptureEnabled(true);}catch(hresult_error const&){}
 #endif
         control->sourceWidth=static_cast<uint32_t>(size.Width);control->sourceHeight=static_cast<uint32_t>(size.Height);
@@ -170,14 +280,64 @@ int main(int argc,char** argv) {
                 std::istringstream input(line);std::string command;uint32_t id;int x,y;
 #ifdef SCREENPIN_RECORD
                 if(input>>command>>id) {
+                    int result=-1;
+                    std::string errMsg;
+                    if(command=="record") {
+                        bool startedNow=false;
+                        {
+                            std::lock_guard<std::mutex> lock(outputMutex);
+                            auto r=control->recording.get();
+                            if(control->region.generation) {
+                                result=sp_record_begin(r,control->region.width,control->region.height,recordNow());
+                                if(!result){control->recordingStarted=true;startedNow=true;}
+                            }
+                        }
+                        if(startedNow) {
+                            if((control->audioFlags&SP_AUDIO_PLAYBACK)&&!control->playbackAudio.start(SP_AUDIO_PLAYBACK,control->recording))
+                                std::cerr<<"Cannot start Windows system audio loopback\n";
+                            if((control->audioFlags&SP_AUDIO_MICROPHONE)&&!control->micAudio.start(SP_AUDIO_MICROPHONE,control->recording))
+                                std::cerr<<"Cannot start Windows microphone capture\n";
+                        }
+                    } else if(command=="pause") {
+                        std::lock_guard<std::mutex> lock(outputMutex);
+                        result=sp_record_pause(control->recording.get(),1,recordNow());
+                        if(!result){control->playbackAudio.setPaused(true);control->micAudio.setPaused(true);}
+                    } else if(command=="resume") {
+                        std::lock_guard<std::mutex> lock(outputMutex);
+                        result=sp_record_pause(control->recording.get(),0,recordNow());
+                        if(!result){control->playbackAudio.setPaused(false);control->micAudio.setPaused(false);}
+                    } else if(command=="mic-on") {
+                        bool allowed=false;
+                        {
+                            std::lock_guard<std::mutex> lock(outputMutex);
+                            allowed=sp_record_active(control->recording.get())&&(control->audioFlags&SP_AUDIO_LIVE_MIC)!=0;
+                        }
+                        if(allowed) {
+                            if(control->micAudio.start(SP_AUDIO_MICROPHONE,control->recording))result=0;
+                            else errMsg="Cannot start Windows microphone";
+                        }
+                    } else if(command=="mic-off") {
+                        bool allowed=false;
+                        {
+                            std::lock_guard<std::mutex> lock(outputMutex);
+                            allowed=sp_record_active(control->recording.get())&&(control->audioFlags&SP_AUDIO_LIVE_MIC)!=0;
+                        }
+                        if(allowed) {
+                            control->micAudio.stop();
+                            std::lock_guard<std::mutex> lock(outputMutex);
+                            sp_record_clear_microphone(control->recording.get());
+                            result=0;
+                        }
+                    } else if(command=="finish") {
+                        control->stopAudio();
+                        std::lock_guard<std::mutex> lock(outputMutex);
+                        result=sp_record_finish(control->recording.get(),recordNow());
+                    }
                     std::lock_guard<std::mutex> lock(outputMutex);
-                    int result=-1;auto r=control->recording.get();
-                    if(command=="record"&&control->region.generation){result=sp_record_begin(r,control->region.width,control->region.height,recordNow());if(!result)control->recordingStarted=true;}
-                    else if(command=="pause")result=sp_record_pause(r,1,recordNow());
-                    else if(command=="resume")result=sp_record_pause(r,0,recordNow());
-                    else if(command=="finish")result=sp_record_finish(r,recordNow());
+                    auto r=control->recording.get();
                     if(!result){char status[512];sp_record_status(r,recordNow(),status,sizeof(status));uint32_t h[]={0x31525053,static_cast<uint32_t>(strlen(status)),0,0};if(!writeAll(h,sizeof(h))||!writeAll(status,strlen(status)))control->stop=true;}
-                    replyLocked(id,result<0?(*sp_record_error(r)?sp_record_error(r):"Invalid recording state"):"");
+                    if(result<0&&errMsg.empty())errMsg=*sp_record_error(r)?sp_record_error(r):"Invalid recording state";
+                    replyLocked(id,result<0?errMsg:"");
                 }
 #else
                 if(input>>command>>id>>x>>y && command=="scroll")reply(id,control->scroll(x,y));
@@ -244,6 +404,7 @@ int main(int argc,char** argv) {
             context->Unmap(staging.get(),0);frame.Close();if(!okay)break;
         }
 #ifdef SCREENPIN_RECORD
+        control->stopAudio();
         {std::lock_guard<std::mutex> lock(outputMutex);auto r=control->recording.get();if(sp_record_active(r)&&sp_record_finish(r,recordNow())<0)std::cerr<<sp_record_error(r)<<"\n";}
 #endif
         session.Close();pool.Close();return 0;
