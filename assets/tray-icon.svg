@@ -1,14 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="24 24 464 464">
   <title>Framely</title>
   <defs>
-    <linearGradient id="paper" x1="0" y1="0" x2="0.8" y2="1">
-      <stop stop-color="#FFF9ED"/>
-      <stop offset="1" stop-color="#F3E5CF"/>
+    <linearGradient id="tile" x1="0" y1="0" x2="0.2" y2="1">
+      <stop stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#EEF2F8"/>
+    </linearGradient>
+    <linearGradient id="blue" x1="0" y1="0" x2="0.8" y2="1">
+      <stop stop-color="#3B82F6"/>
+      <stop offset="1" stop-color="#1D4ED8"/>
     </linearGradient>
   </defs>
-  <rect x="24" y="24" width="464" height="464" rx="100" fill="#073D41"/>
-  <path d="M144 250L230 231L302 255Q310 258 305 266L277 311Q274 316 266 316H210V350Q210 355 205 360L166 393Q156 402 148 394Q144 390 144 381Z" fill="#D4C4A9"/>
-  <path d="M144 262L233 239L301 259Q309 262 304 270L277 311Q274 316 266 316H210V350Q210 355 205 360L166 393Q156 402 148 394Q144 390 144 381Z" fill="url(#paper)"/>
-  <path d="M204 122H373Q392 122 384 140L343 207Q337 218 324 220L143 253Q128 257 128 264V204Q128 195 137 186L194 129Q199 122 204 122Z" fill="url(#paper)"/>
-  <path d="M204 122V170Q204 187 187 187H146Q135 187 128 200Q130 191 137 184L194 128Q199 122 204 122Z" fill="#ED782F"/>
+  <rect x="29" y="29" width="454" height="454" rx="108" fill="url(#tile)" stroke="#CBD5E1" stroke-width="10"/>
+  <path d="M144 250L230 231L302 255Q310 258 305 266L277 311Q274 316 266 316H210V350Q210 355 205 360L166 393Q156 402 148 394Q144 390 144 381Z" fill="#1E40AF"/>
+  <path d="M144 262L233 239L301 259Q309 262 304 270L277 311Q274 316 266 316H210V350Q210 355 205 360L166 393Q156 402 148 394Q144 390 144 381Z" fill="url(#blue)"/>
+  <path d="M204 122H373Q392 122 384 140L343 207Q337 218 324 220L143 253Q128 257 128 264V204Q128 195 137 186L194 129Q199 122 204 122Z" fill="url(#blue)"/>
+  <path d="M204 122V170Q204 187 187 187H146Q135 187 128 200Q130 191 137 184L194 128Q199 122 204 122Z" fill="#93C5FD"/>
 </svg>

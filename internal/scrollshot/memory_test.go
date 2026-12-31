@@ -101,3 +101,75 @@ func TestPreviewFastPathPreservesPixels(t *testing.T) {
 		}
 	}
 }
+
+func TestPreviewRevisionAndUndo(t *testing.T) {
+	frames := sidebarAuditFrames()
+	st := New()
+	var snapshot *image.RGBA
+	sess := Session{Controller: &Controller{Stitch: st}, Progress: func(p Progress) { snapshot = p.Preview }}
+	for _, frame := range frames {
+		if _, err := st.Add(frame); err != nil {
+			t.Fatal(err)
+		}
+		old := snapshot
+		sess.publish(true)
+		if snapshot == old {
+			t.Fatal("stale preview")
+		}
+		before := snapshot
+		sess.publish(false)
+		if before != snapshot {
+			t.Fatal("rescaled unchanged preview")
+		}
+	}
+	if !st.Undo() || st.previousFeatures.n != 0 {
+		t.Fatal("undo cache")
+	}
+	if _, err := st.Add(frames[3]); err != nil {
+		t.Fatal(err)
+	}
+	sess.publish(false)
+	if st.previousFeatures.n == 0 {
+		t.Fatal("missing cached features")
+	}
+	st.Release()
+	if st.previousFeatures.rows != nil {
+		t.Fatal("retained features")
+	}
+}
+
+func BenchmarkContinuousStitch(b *testing.B) {
+	page := document(1358, 3600)
+	b.ReportAllocs()
+	for b.Loop() {
+		s := New()
+		for i := range 31 {
+			y := i * 75
+			if _, err := s.Add(page.SubImage(image.Rect(0, y, 1358, y+1074)).(*image.RGBA)); err != nil {
+				b.Fatal(err)
+			}
+		}
+		s.Release()
+	}
+}
+
+func TestPreviewScrollbarAndAlpha(t *testing.T) {
+	frame := document(153, 182)
+	for i := 3; i < len(frame.Pix); i += 4 {
+		frame.Pix[i] = byte(i)
+	}
+	s := New()
+	if _, err := s.Add(frame); err != nil {
+		t.Fatal(err)
+	}
+	s.scrollbar = image.Rect(145, 10, 151, 42)
+	for _, size := range []image.Point{{1, 1}, {79, 89}, {153, 182}} {
+		got := s.Preview(size.X, size.Y)
+		want := image.NewRGBA(got.Bounds())
+		src := s.Image()
+		xdraw.ApproxBiLinear.Scale(want, want.Bounds(), genericPreview{src}, src.Bounds(), draw.Src, nil)
+		if !bytes.Equal(got.Pix, want.Pix) {
+			t.Fatalf("pixel mismatch at %v", size)
+		}
+	}
+}

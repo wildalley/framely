@@ -8,8 +8,6 @@ import (
 	"image/draw"
 	"math"
 	"sort"
-
-	xdraw "golang.org/x/image/draw"
 )
 
 var (
@@ -39,6 +37,8 @@ type undo struct {
 	sidebarFrame        *image.RGBA
 }
 type Stitcher struct {
+	previousFeatures           features
+	revision                   uint64
 	chunks                     []*image.RGBA
 	previous, footer           *image.RGBA
 	top, bottom, height, width int
@@ -59,6 +59,8 @@ func (s *Stitcher) Undo() bool {
 	if s.last == nil {
 		return false
 	}
+	s.revision++
+	s.previousFeatures = features{}
 	u := s.last
 	s.chunks, s.previous, s.footer, s.top, s.bottom, s.height = u.chunks, u.previous, u.footer, u.top, u.bottom, u.height
 	s.left, s.right = u.left, u.right
@@ -70,6 +72,8 @@ func (s *Stitcher) Undo() bool {
 }
 func (s *Stitcher) Release() {
 	s.chunks, s.previous, s.footer, s.last = nil, nil, nil, nil
+	s.revision++
+	s.previousFeatures = features{}
 	s.height, s.width = 0, 0
 	s.scrollbar = image.Rectangle{}
 	s.sidebarFrame = nil
@@ -89,6 +93,7 @@ func (s *Stitcher) Add(frame *image.RGBA) (Outcome, error) {
 		}
 		first := clone(frame, frame.Bounds())
 		s.width, s.height = w, h
+		s.revision++
 		s.previous = first
 		s.chunks = []*image.RGBA{first}
 		s.scrollbar = scrollbarStrip(first)
@@ -100,7 +105,10 @@ func (s *Stitcher) Add(frame *image.RGBA) (Outcome, error) {
 	if motionDifference(s.previous, frame) < duplicateThreshold {
 		return Outcome{Duplicate: true, Height: s.height}, nil
 	}
-	a, b := sample(s.previous), sample(frame)
+	if s.previousFeatures.n == 0 {
+		s.previousFeatures = sample(s.previous)
+	}
+	a, b := s.previousFeatures, sample(frame)
 	columns := movingColumns(a, b)
 	if len(columns) < 4 {
 		return Outcome{Duplicate: true, Height: s.height}, nil
@@ -129,6 +137,12 @@ func (s *Stitcher) Add(frame *image.RGBA) (Outcome, error) {
 	left, right := stationarySides(s.previous, frame, top, bottom, delta, s.scrollbar)
 	if !s.fits(w, s.height+delta) {
 		return Outcome{Height: s.height}, ErrLimit
+	}
+	// Only the first viewport doubles as an immutable tile. Later previous
+	// frames belong solely to the expiring undo record and can be overwritten.
+	var reuse *image.RGBA
+	if old := s.last; old != nil && old.height > h {
+		reuse = old.previous
 	}
 	s.last = &undo{chunks: append([]*image.RGBA(nil), s.chunks...), previous: s.previous, footer: s.footer, top: s.top, bottom: s.bottom, height: s.height, left: s.left, right: s.right, prevLeft: s.prevLeft, prevRight: s.prevRight, sidebarFill: s.sidebarFill, sidebarFrame: s.sidebarFrame}
 	// Replace the overlapping tail at a seam inside the moving content.
@@ -167,7 +181,13 @@ func (s *Stitcher) Add(frame *image.RGBA) (Outcome, error) {
 	s.left, s.right = topLeft, topRight
 	prevLeft, prevRight := s.prevLeft, s.prevRight
 	s.prevLeft, s.prevRight = left, right
-	s.previous = clone(frame, frame.Bounds())
+	s.previousFeatures = b
+	s.revision++
+	if reuse == nil {
+		reuse = image.NewRGBA(image.Rect(0, 0, w, h))
+	}
+	draw.Draw(reuse, reuse.Bounds(), frame, frame.Rect.Min, draw.Src)
+	s.previous = reuse
 	chunk := clone(s.previous, image.Rect(0, seam, w, h))
 	// Erase stationary sidebars directly on each appended chunk. Use either the
 	// first-viewport sidebar or a late-appearing narrow sidebar (<= w/3) confirmed
@@ -232,7 +252,9 @@ func clone(src *image.RGBA, r image.Rectangle) *image.RGBA {
 
 // Image is an immutable tile view, so previewing does not allocate a full long
 // image on each accepted viewport. Only finishing allocates the final pixels.
-func (s *Stitcher) Image() image.Image {
+func (s *Stitcher) Image() image.Image { return s.tiles() }
+
+func (s *Stitcher) tiles() tiled {
 	chunks := append([]*image.RGBA(nil), s.chunks...)
 	if s.footer != nil {
 		chunks = append(chunks, s.footer)
@@ -282,13 +304,6 @@ func (s *Stitcher) Flatten() *image.RGBA {
 			}
 		}
 	}
-	return out
-}
-func (s *Stitcher) Preview(w, h int) *image.RGBA {
-	ratio := math.Min(1, math.Min(float64(w)/float64(max(1, s.width)), float64(h)/float64(max(1, s.height))))
-	out := image.NewRGBA(image.Rect(0, 0, max(1, int(float64(s.width)*ratio)), max(1, int(float64(s.height)*ratio))))
-	view := s.Image()
-	xdraw.ApproxBiLinear.Scale(out, out.Bounds(), view, view.Bounds(), draw.Src, nil)
 	return out
 }
 
@@ -447,17 +462,23 @@ func sample(img *image.RGBA) features {
 	left, right := max(1, w/100), w-max(10, w/40)
 	n := min(192, right-left)
 	f := features{rows: make([]uint8, n*h), ink: make([]bool, n*h), n: n, h: h}
+	var offsets [192]int
+	for i := range n {
+		offsets[i] = 4 * (left + i*max(1, right-left-1)/max(1, n-1))
+	}
 	for y := range h {
-		for i := range n {
-			x := left + i*max(1, right-left-1)/max(1, n-1)
-			f.rows[y*n+i] = gray(img.RGBAAt(img.Rect.Min.X+x, img.Rect.Min.Y+y))
+		row := img.Pix[y*img.Stride:]
+		for i, off := range offsets[:n] {
+			p := row[off : off+3]
+			f.rows[y*n+i] = uint8((77*uint32(p[0]) + 150*uint32(p[1]) + 29*uint32(p[2])) >> 8)
 		}
 	}
 	for y := range h {
+		a, b, c, d := max(0, y-12)*n, max(0, y-6)*n, min(h-1, y+6)*n, min(h-1, y+12)*n
 		for x := range n {
-			near := []int{int(f.rows[max(0, y-12)*n+x]), int(f.rows[max(0, y-6)*n+x]), int(f.rows[min(h-1, y+6)*n+x]), int(f.rows[min(h-1, y+12)*n+x])}
-			sort.Ints(near)
-			background := (near[1] + near[2]) / 2
+			p, q, r, t := int(f.rows[a+x]), int(f.rows[b+x]), int(f.rows[c+x]), int(f.rows[d+x])
+			// Average the two middle samples without sorting.
+			background := (p + q + r + t - min(p, q, r, t) - max(p, q, r, t)) / 2
 			f.ink[y*n+x] = abs(int(f.rows[y*n+x])-background) >= 10
 		}
 	}

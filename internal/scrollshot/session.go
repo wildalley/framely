@@ -23,7 +23,7 @@ type Command struct {
 
 const PreviewWidth, PreviewHeight = 720, 820
 
-// Progress is a detached snapshot safe to queue on another goroutine.
+// Progress is a read-only snapshot safe to queue on another goroutine.
 type Progress struct {
 	Preview                          *image.RGBA
 	Height                           int
@@ -36,13 +36,15 @@ type Progress struct {
 // capture goroutine. The caller retains Controller to flatten/release the
 // stitch after Run; callbacks receive only snapshots, never live state.
 type Session struct {
-	Controller  *Controller
-	Region      image.Rectangle
-	SourceSize  image.Point
-	Commands    <-chan Command
-	Progress    func(Progress)
-	sourceEnded bool
-	closeSource func()
+	preview         *image.RGBA
+	previewRevision uint64
+	Controller      *Controller
+	Region          image.Rectangle
+	SourceSize      image.Point
+	Commands        <-chan Command
+	Progress        func(Progress)
+	sourceEnded     bool
+	closeSource     func()
 }
 
 type commandAction uint8
@@ -58,7 +60,11 @@ func (s *Session) publish(show bool) {
 		return
 	}
 	c := s.Controller
-	s.Progress(Progress{Preview: c.Stitch.Preview(PreviewWidth, PreviewHeight), Height: c.Stitch.Height(),
+	if s.preview == nil || s.previewRevision != c.Stitch.revision {
+		s.preview = c.Stitch.Preview(PreviewWidth, PreviewHeight)
+		s.previewRevision = c.Stitch.revision
+	}
+	s.Progress(Progress{Preview: s.preview, Height: c.Stitch.Height(),
 		CanUndo: c.Stitch.CanUndo(), Paused: c.Paused, Automatic: c.Automatic,
 		Notice: c.Notice, Show: show, SourceEnded: s.sourceEnded})
 }
@@ -146,6 +152,7 @@ func (s *Session) review(ctx context.Context) bool {
 
 // Close releases the source after any finished-image handoff has been queued.
 func (s *Session) Close() {
+	s.preview = nil
 	if s.closeSource != nil {
 		s.closeSource()
 	}
