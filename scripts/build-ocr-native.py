@@ -66,7 +66,7 @@ def extract_nupkg(nupkg_path, dest_sdk, rid):
                 rel = Path(name).name
                 with zf.open(info) as src, (lib_dst / rel).open("wb") as dst:
                     shutil.copyfileobj(src, dst)
-            elif name in ("LICENSE.txt", "ThirdPartyNotices.txt"):
+            elif name in ("LICENSE", "LICENSE.txt", "ThirdPartyNotices.txt"):
                 out_name = "LICENSE" if name == "LICENSE.txt" else name
                 with zf.open(info) as src, (dest_sdk / out_name).open("wb") as dst:
                     shutil.copyfileobj(src, dst)
@@ -83,7 +83,7 @@ def ensure_ort_sdk(goos, goarch, explicit_dir, version):
     cache_root = ROOT / "build/ort-sdk"
     cache_root.mkdir(parents=True, exist_ok=True)
     extracted = cache_root / f"onnxruntime-{rid}-{version}"
-    if (extracted / "include/onnxruntime_c_api.h").is_file():
+    if (extracted / "include/onnxruntime_c_api.h").is_file() and (extracted / "LICENSE").is_file():
         return extracted
 
     nupkg = cache_root / f"Microsoft.ML.OnnxRuntime.{version}.nupkg"
@@ -194,12 +194,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ort-dir", help="Path to an already extracted official ONNX Runtime SDK directory")
     parser.add_argument("--ort-version", help="Override the ONNX Runtime NuGet version for this target")
+    parser.add_argument("--reduced-ort-lib", type=Path,
+                        help="Linux x64 only: use the tested custom CPU .so with the matching SDK headers")
     parser.add_argument("--models-dir", help="Path to PP-OCRv6 ONNX models directory")
     parser.add_argument("--out", help="Output directory (defaults to resources/<os>-<arch>/workers/framely-ocr)")
     args = parser.parse_args()
 
     goos, goarch = host_target()
     ort_version = args.ort_version or ORT_VERSION_OVERRIDES.get((goos, goarch), ORT_VERSION)
+    if args.reduced_ort_lib:
+        if (goos, goarch) != ("linux", "amd64") or ort_version != ORT_VERSION:
+            parser.error("Reduced CPU build currently targets Linux amd64 with the pinned SDK")
+        if not args.reduced_ort_lib.is_file():
+            parser.error("Missing reduced ONNX Runtime library")
+        if not args.out:
+            parser.error("Use --out to isolate experimental reduced builds")
     sdk = ensure_ort_sdk(goos, goarch, args.ort_dir, ort_version)
     models_src = find_existing_models(args.models_dir, goos, goarch)
 
@@ -227,7 +236,12 @@ def main():
     if goos != "windows":
         (staging / "framely-ocr").chmod(0o755)
 
-    ort_libs = copy_ort_libs(sdk, staging, goos)
+    if args.reduced_ort_lib:
+        ort_libs = ["libonnxruntime.so"]
+        shutil.copy2(args.reduced_ort_lib, staging / ort_libs[0])
+        subprocess.run(["strip", "--strip-unneeded", staging / ort_libs[0]], check=True)
+    else:
+        ort_libs = copy_ort_libs(sdk, staging, goos)
 
     models_dst = staging / "models"
     models_dst.mkdir()
@@ -244,11 +258,15 @@ def main():
         if (sdk / lic).is_file():
             shutil.copy2(sdk / lic, licenses_dst / f"ONNXRUNTIME_{lic}")
 
+    if args.reduced_ort_lib and not (licenses_dst / "ONNXRUNTIME_LICENSE").is_file():
+        raise SystemExit("Missing ONNX Runtime license in reduced build")
+
     worker_sha = hashlib.sha256((staging / ("framely-ocr" + exe_suffix)).read_bytes()).hexdigest()
     (staging / "manifest.json").write_text(json.dumps({
         "protocol": 2,
         "engine": "native-rust-ort",
         "onnxruntime": ort_version,
+        "reduced_operators": bool(args.reduced_ort_lib),
         "models": "PP-OCRv6-small",
         "offline": True,
         "translate": 1,

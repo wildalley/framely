@@ -1,0 +1,85 @@
+{
+  "nllb-200-distilled-600M": {
+    "files": {
+      "onnx/decoder_model_quantized.onnx": {
+        "sha256": "ddea619b640379609719becf91a488c5e6ce4c4b2052efbb5388edaed465a552",
+        "size": 470533055
+      },
+      "onnx/decoder_with_past_model_quantized.onnx": {
+        "sha256": "374293cb4bb59cd29810851a7cfbc568accb8efdc1a953ac04722e30adaf2d0b",
+        "size": 445006987
+      },
+      "onnx/encoder_model_quantized.onnx": {
+        "sha256": "5cde664eacba07a62f198857ec6c06e09572b1ebb77c8137f1fa99ac604a3a28",
+        "size": 419120483
+      },
+      "sentencepiece.bpe.model": {
+        "sha256": "14bb8dfb35c0ffdea7bc01e56cea38b9e3d5efcdcb9c251d6b40538e1aab555a",
+        "size": 4852054
+      },
+      "tokenizer.json": {
+        "sha256": "8ac789ad7dabea44d41537822d48c516ba358374c51813e2cba78c006e150c94",
+        "size": 17331224
+      }
+    },
+    "revision": "261c31d1a5732c67cdd16d80e8d6088507c7ccea"
+  },
+  "opus-mt-en-zh": {
+    "files": {
+      "onnx/decoder_model_quantized.onnx": {
+        "sha256": "2c66a3981099b40edbb3a0d65e015d05964d42fecb9780f8422776eff5939112",
+        "size": 59842102
+      },
+      "onnx/decoder_with_past_model_quantized.onnx": {
+        "sha256": "ae0e8420f002b7202ab1d5e1fc4f8843ba65bb99362520527089171f2b3351b5",
+        "size": 56570638
+      },
+      "onnx/encoder_model_quantized.onnx": {
+        "sha256": "d3b7912bf6a9bd27e4c074c2df91d4ff3d5b4bc5f7f6c8d7cc9c805c98fbafee",
+        "size": 52899742
+      },
+      "source.spm": {
+        "sha256": "5775ddc9e3ff2fae91554da56468ad35ff56edaba870fea74447bc7234bfdaa8",
+        "size": 806435
+      },
+      "target.spm": {
+        "sha256": "81dc94efa84e4025ef38d25d5d07429fe41e3eb29d44003f1db6fe98487b0052",
+        "size": 804600
+      },
+      "vocab.json": {
+        "sha256": "22c957348eed495ee925afc40a36da3e387c8a34a734c8486967c2dca271613e",
+        "size": 1747795
+      }
+    },
+    "revision": "046f55aec303cdee3e0318604406d4df20f1e8ea"
+  },
+  "opus-mt-zh-en": {
+    "files": {
+      "onnx/decoder_model_quantized.onnx": {
+        "sha256": "debcc3054b9ff9aaed972bd6e251a459abe1e2f1402da1efa63163dc2f46ef73",
+        "size": 59842102
+      },
+      "onnx/decoder_with_past_model_quantized.onnx": {
+        "sha256": "fbc484152fad41788c729d184058261b2a55d84eed270efa59f0ece477494e00",
+        "size": 56570638
+      },
+      "onnx/encoder_model_quantized.onnx": {
+        "sha256": "84d5e171b626bc8b6b220d022ac58696e9528c25deeacca62b5cbf4364547a99",
+        "size": 52899742
+      },
+      "source.spm": {
+        "sha256": "e27a3a1b539f4959ec72ea60e453f49156289f95d4e6000b29332efc45616203",
+        "size": 804677
+      },
+      "target.spm": {
+        "sha256": "6a881f4717cd7265f53fea54fd3dc689c767c05338fac7a4590f3088cb2d7855",
+        "size": 806530
+      },
+      "vocab.json": {
+        "sha256": "08a119a1defd522fa047cb5e3bfe3e89633e96caa38ced0dc9cee7ef1021a011",
+        "size": 1747906
+      }
+    },
+    "revision": "39d480d52a9ea3065a1f117adfe4dbc55de10e6f"
+  }
+}
