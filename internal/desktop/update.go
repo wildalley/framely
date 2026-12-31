@@ -109,7 +109,10 @@ func updateCacheDir() string {
 	if dir, err := os.UserCacheDir(); err == nil && dir != "" {
 		return filepath.Join(dir, "framely", "updates")
 	}
-	return filepath.Join(os.TempDir(), "framely-updates")
+	if dir, err := os.MkdirTemp("", "framely-updates-*"); err == nil {
+		return dir
+	}
+	return filepath.Join(os.TempDir(), fmt.Sprintf("framely-updates-%d", os.Getuid()))
 }
 
 func (s *application) startUpdateDownload() {

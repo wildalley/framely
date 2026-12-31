@@ -6,6 +6,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import hashlib
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).with_name("verify-release-assets.py")
 spec = importlib.util.spec_from_file_location("release_validation", SCRIPT)
@@ -34,7 +36,18 @@ class ReleaseValidationTests(unittest.TestCase):
         for name in validation.expected_assets("0.2.1", "1"):
             with (folder / name).open("wb") as stream:
                 stream.truncate(1_000_001)
+        digest = hashlib.sha256((folder / validation.MEDIA_SOURCE).read_bytes()).hexdigest()
+        patcher = patch.object(validation, "MEDIA_SHA256", digest)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         return folder
+
+    def test_modified_media_source(self):
+        folder = self.assets()
+        with (folder / validation.MEDIA_SOURCE).open("ab") as stream:
+            stream.write(b"x")
+        with self.assertRaisesRegex(ValueError, "Media source checksum mismatch"):
+            validation.verify_assets(folder, "0.2.1", "1")
 
     def test_complete_release(self):
         version, pkgrel = validation.verify_sources(self.root, "v0.2.1")

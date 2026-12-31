@@ -123,9 +123,9 @@ class MediaResourceTests(unittest.TestCase):
                 files[name]=hashlib.sha256(data).hexdigest()
             (resources/"media-manifest.json").write_text(json.dumps({"protocol":1,"ffmpeg":"9.0.2","files":files}))
             licenses=resources/"media-licenses";licenses.mkdir()
-            for name in ("COPYING.FFmpeg.LGPLv2.1","README.txt","framely-media-source.tar.gz","ffmpeg-9.0.2.tar.xz"):
+            for name in ("COPYING.FFmpeg.LGPLv2.1","README.txt","framely-media-source.tar.gz"):
                 (licenses/name).write_bytes(b"fixture")
-            (licenses/"BUILD.json").write_text(json.dumps({"sha256":hashlib.sha256(b"fixture").hexdigest()}))
+            (licenses/"BUILD.json").write_text(json.dumps({"source":"https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz","sha256":"a"*64}))
             with patch.object(package.subprocess,"check_output",side_effect=["2\n","ffmpeg version 9.0.2\n"]):
                 package.verify_media_resources(resources,"linux")
             (resources/"framely-record").write_bytes(b"changed"*20000)

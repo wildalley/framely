@@ -496,12 +496,9 @@ func validateDownloadURL(raw string) error {
 		return fmt.Errorf("拒绝非 HTTPS 下载地址: %s", u.Scheme)
 	}
 	switch host {
-	case "api.github.com", "github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com":
+	case "api.github.com", "github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com", "github-releases.githubusercontent.com":
 		return nil
 	default:
-		if strings.HasSuffix(host, ".githubusercontent.com") {
-			return nil
-		}
 		return fmt.Errorf("拒绝非 GitHub 官方下载域: %s", host)
 	}
 }

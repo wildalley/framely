@@ -115,11 +115,14 @@ def verify_media_resources(resources, goos):
         if goos != "darwin" and hashlib.sha256(path.read_bytes()).hexdigest() != manifest.get("files", {}).get(name):
             raise ValueError(f"Media component hash mismatch: {name}")
     licenses = resources / "media-licenses"
-    for name in ("COPYING.FFmpeg.LGPLv2.1", "BUILD.json", "README.txt", "ffmpeg-9.0.2.tar.xz", "framely-media-source.tar.gz"):
+    for name in ("COPYING.FFmpeg.LGPLv2.1", "BUILD.json", "README.txt", "framely-media-source.tar.gz"):
         if not (licenses / name).is_file():
             raise ValueError(f"Missing media license/source: {name}")
     build = json.loads((licenses / "BUILD.json").read_text(encoding="utf-8"))
-    if hashlib.sha256((licenses / "ffmpeg-9.0.2.tar.xz").read_bytes()).hexdigest() != build["sha256"]:
+    if not str(build.get("source", "")).startswith("https://") or len(str(build.get("sha256", ""))) != 64:
+        raise ValueError("Invalid media BUILD.json source metadata")
+    bundled_tarball = licenses / "ffmpeg-9.0.2.tar.xz"
+    if bundled_tarball.is_file() and hashlib.sha256(bundled_tarball.read_bytes()).hexdigest() != build["sha256"]:
         raise ValueError("Media source checksum mismatch")
     if subprocess.check_output([str(resources / ("framely-record"+suffix)), "--protocol-version"], text=True, timeout=10).strip() != "2":
         raise ValueError("Media capture protocol mismatch")
@@ -248,6 +251,9 @@ def main():
             archive.write(ROOT / "LICENSE", "LICENSE")
     else:
         package_linux(bundle, resources, out, version, arch)
+        # Publish once alongside all installers, included in SHA256SUMS.
+        source = ROOT / "build/media" / f"{goos}-{arch}" / "ffmpeg-9.0.2.tar.xz"
+        shutil.copy2(source, out / source.name)
     for item in sorted(out.iterdir()):
         if item.is_file():
             # Installers are hundreds of MB; hash incrementally instead of

@@ -1,5 +1,6 @@
 """Check native versions before building, then validate the complete release."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -37,8 +38,13 @@ def verify_sources(root, tag=""):
     return version, pkgrel
 
 
+MEDIA_SOURCE = "ffmpeg-9.0.2.tar.xz"
+MEDIA_SHA256 = "8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e"
+
+
 def expected_assets(version, pkgrel):
     return [
+        MEDIA_SOURCE,
         f"framely-{version}-linux-amd64.deb",
         f"framely-{version}-linux-amd64-portable.tar.gz",
         f"framely-{version}-windows-amd64-setup.exe",
@@ -55,6 +61,8 @@ def verify_assets(folder, version, pkgrel):
         path = folder / name
         if path.is_symlink() or not path.is_file() or path.stat().st_size <= 1_000_000:
             raise ValueError(f"Missing/empty installer: {name}")
+    if hashlib.sha256((folder / MEDIA_SOURCE).read_bytes()).hexdigest() != MEDIA_SHA256:
+        raise ValueError("Media source checksum mismatch")
     extras = set(p.name for p in folder.iterdir()) - set(expected)
     if extras:
         raise ValueError(f"Unexpected release files: {sorted(extras)}")

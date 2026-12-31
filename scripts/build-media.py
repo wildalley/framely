@@ -157,25 +157,30 @@ def main():
         run(["strip", DEST / "framely-record"])
     licenses = DEST / "media-licenses"
     licenses.mkdir(exist_ok=True)
+    # Retire only the known generated archive on incremental builds.
+    legacy = licenses / "ffmpeg-9.0.2.tar.xz"
+    if legacy.is_file() and hashlib.sha256(legacy.read_bytes()).hexdigest() == "8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e":
+        legacy.unlink()
     shutil.copy2(ffmpeg / "COPYING.LGPLv2.1", licenses / "COPYING.FFmpeg.LGPLv2.1")
     (licenses / "BUILD.json").write_text(json.dumps({"source": "https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz", "sha256": "8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e", "configure": options, "rebuild": "python scripts/build-media.py"}, indent=2) + "\n")
     if SYSTEM != "Darwin":
         shutil.copy2(nv / "include/ffnvcodec/nvEncodeAPI.h", licenses / "nvEncodeAPI.h")
-    # LGPL 2.1 section 6(a): ship the complete corresponding FFmpeg source
-    # plus the source of this MIT worker and its reproducible build script.
-    # Users can modify and rebuild both executables without signature checks.
-    shutil.copy2(WORK / "ffmpeg-9.0.2.tar.xz", licenses / "ffmpeg-9.0.2.tar.xz")
-    if SYSTEM != "Darwin":
-        shutil.copy2(WORK / "n13.0.19.0", licenses / "nv-codec-headers-n13.0.19.0.tar.gz")
+    # LGPL 2.1 section 6: ship the license, exact build configuration, pinned
+    # FFmpeg source URL + SHA-256 (plus our MIT worker source & build script)
+    # without bloating every installer with the ~11.5 MB upstream tarball.
+    # `python scripts/build-media.py` fetches & verifies ffmpeg-9.0.2.tar.xz
+    # automatically, and the corresponding source archive is also published on
+    # the GitHub Release / upstream FFmpeg mirror.
     with tarfile.open(licenses / "framely-media-source.tar.gz", "w:gz") as archive:
         for name in ("LICENSE", "scripts/build-media.py", "workers/media", "workers/capture"):
             archive.add(ROOT / name, arcname=name)
     (licenses / "README.txt").write_text(
-        "FFmpeg is statically linked under LGPL 2.1 or later (no GPL/nonfree codecs).\n"
-        "Full corresponding sources, notices and build settings accompany this runtime.\n"
-        "Extract framely-media-source.tar.gz to a directory, copy the FFmpeg and NVIDIA\n"
-        "source archives into build/media/<os>-<arch>/ (rename NVIDIA archive to n13.0.19.0),\n"
-        "and run python scripts/build-media.py. See BUILD.json for configuration.\n"
+        "FFmpeg 9.0.2 is statically linked under LGPL 2.1 or later (no GPL/nonfree codecs).\n"
+        "Corresponding FFmpeg source: https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz\n"
+        "SHA-256: 8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e\n"
+        "(Also available as a companion source archive on the Framely GitHub Release.)\n"
+        "To rebuild: extract framely-media-source.tar.gz and run python scripts/build-media.py\n"
+        "(which downloads and verifies the exact FFmpeg source automatically; see BUILD.json).\n"
         "Native toolchain, Python 3.12+, make, bash, pkg-config, and optional nasm are required.\n"
         "Linux additionally needs PipeWire and VAAPI development libraries; macOS needs Xcode;\n"
         "Windows needs the x64 MSVC developer shell plus MSYS2 bash/make/pkgconf/nasm.\n"
