@@ -25,10 +25,11 @@ type Line struct {
 	Tile       int      `json:"tile,omitempty"`
 }
 type Result struct {
-	Lines []Line     `json:"lines"`
-	Model string     `json:"model"`
-	Error string     `json:"error,omitempty"`
-	Grid  *TableGrid `json:"grid,omitempty"`
+	tableLines []Line     // Optional table-only splits. No image storage.
+	Lines      []Line     `json:"lines"`
+	Model      string     `json:"model"`
+	Error      string     `json:"error,omitempty"`
+	Grid       *TableGrid `json:"grid,omitempty"`
 }
 
 // Each worker loads its own models and inference runtime (about 200 MiB in
@@ -107,6 +108,10 @@ func RecognizePrepared(ctx context.Context, prepare func(context.Context) (*imag
 	}
 	result.Lines = MergeLines(result.Lines)
 	result.Grid = grid
+	result.tableLines = splitNumericSelection(img, result.Lines, grid)
+	if result.tableLines == nil {
+		result.tableLines = withoutSheetCursor(img, result.Lines, grid)
+	}
 	return result, nil
 }
 

@@ -49,7 +49,9 @@ func (v *ocrWindow) setTranslationConfig(next config.Config) {
 	changed := previous.TranslateProvider != next.TranslateProvider ||
 		previous.TranslateBaseURL != next.TranslateBaseURL ||
 		previous.TranslateModel != next.TranslateModel ||
-		previous.TranslateTarget != next.TranslateTarget
+		previous.TranslateTarget != next.TranslateTarget ||
+		previous.TranslateOfflineTier != next.TranslateOfflineTier ||
+		previous.TranslateLocalGGUF != next.TranslateLocalGGUF
 	if changed {
 		v.resetTranslation()
 		v.resetImageTranslation()
@@ -67,6 +69,19 @@ func (v *ocrWindow) setTranslationConfig(next config.Config) {
 	v.offline = p == translate.Offline
 	v.translator = func(ctx context.Context, text, target string) (translate.Result, error) {
 		return translateWith(ctx, next, text, target)
+	}
+	if v.offline && next.TranslateOfflineTier == translate.OfflineTierLLM {
+		v.batchTranslator = func(ctx context.Context, texts []string, target string) ([]string, error) {
+			bin, err := localRuntime(next.TranslateLocalGGUF)
+			if err != nil {
+				return nil, err
+			}
+			return translate.TranslateGGUFBatch(ctx, bin, next.TranslateLocalGGUF, texts, target)
+		}
+	} else if v.offline {
+		v.batchTranslator = translateOfflineBatch
+	} else {
+		v.batchTranslator = nil
 	}
 }
 
@@ -119,8 +134,18 @@ func (v *ocrWindow) startTranslate() {
 	})
 }
 
-var targetLabels = []string{"自动", "译成中文", "译成英文"}
-var targetValues = []string{translate.Auto, translate.Chinese, translate.English}
+var targetLabels = []string{"自动", "译成中文", "译成英文", "译成日文", "译成韩文", "译成法文", "译成德文", "译成西班牙文", "译成俄文"}
+var targetValues = []string{
+	translate.Auto,
+	translate.Chinese,
+	translate.English,
+	translate.Japanese,
+	translate.Korean,
+	translate.French,
+	translate.German,
+	translate.Spanish,
+	translate.Russian,
+}
 
 func (v *ocrWindow) canImageTranslate() bool {
 	return v.srcPixels != nil && len(v.ocrLines) > 0
@@ -157,7 +182,7 @@ func (v *ocrWindow) startImageTranslate() {
 
 	src := v.srcPixels
 	lines := append([]ocr.Line(nil), v.ocrLines...)
-	translator, target, provider, later := v.translator, v.target, v.provider, v.later
+	translator, batchTranslator, target, provider, later := v.translator, v.batchTranslator, v.target, v.provider, v.later
 	v.run(func() {
 		defer cancel()
 		blocks := render.GroupTextBlocks(lines, src.Bounds())
@@ -178,11 +203,12 @@ func (v *ocrWindow) startImageTranslate() {
 			}
 			v.imgTr.blocksTotal = len(blocks)
 		})
-		for i := range blocks {
-			if ctx.Err() != nil {
-				return
+		if batchTranslator != nil {
+			sources := make([]string, len(blocks))
+			for i := range blocks {
+				sources[i] = blocks[i].Source
 			}
-			res, err := translator(ctx, blocks[i].Source, target)
+			translated, err := batchTranslator(ctx, sources, target)
 			if err != nil {
 				later(func() {
 					if v.closed || gen != v.imgTr.gen || v.ctx.Err() != nil {
@@ -194,14 +220,44 @@ func (v *ocrWindow) startImageTranslate() {
 				})
 				return
 			}
-			blocks[i].Translated = strings.TrimSpace(res.Text)
-			done := i + 1
+			for i := range blocks {
+				if i < len(translated) {
+					blocks[i].Translated = strings.TrimSpace(translated[i])
+				}
+			}
+			total := len(blocks)
 			later(func() {
 				if v.closed || gen != v.imgTr.gen {
 					return
 				}
-				v.imgTr.blocksDone = done
+				v.imgTr.blocksDone = total
 			})
+		} else {
+			for i := range blocks {
+				if ctx.Err() != nil {
+					return
+				}
+				res, err := translator(ctx, blocks[i].Source, target)
+				if err != nil {
+					later(func() {
+						if v.closed || gen != v.imgTr.gen || v.ctx.Err() != nil {
+							return
+						}
+						v.imgTr.running, v.imgTr.cancel = false, nil
+						v.imgTr.err = err.Error()
+						v.imgTr.hint, v.imgTr.action = translationRecovery(err)
+					})
+					return
+				}
+				blocks[i].Translated = strings.TrimSpace(res.Text)
+				done := i + 1
+				later(func() {
+					if v.closed || gen != v.imgTr.gen {
+						return
+					}
+					v.imgTr.blocksDone = done
+				})
+			}
 		}
 		out, err := render.RenderTranslatedImage(src, blocks)
 		if err != nil {
@@ -480,10 +536,8 @@ func (v *ocrWindow) translationView(c *ui.Context) {
 			if v.tr.running || v.tr.err != "" || v.tr.canceled || v.tr.resultSource != v.text {
 				caption = "上次译文"
 			}
-			if v.tr.resultTarget == translate.Chinese {
-				caption += " · 中文"
-			} else if v.tr.resultTarget == translate.English {
-				caption += " · 英文"
+			if lang := translate.TargetLabel(v.tr.resultTarget); lang != "" {
+				caption += " · " + lang
 			}
 			if v.tr.resultSource != v.text {
 				caption += " · 原文已修改"

@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"slices"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/wildalley/framely/internal/doc"
+	"github.com/wildalley/framely/internal/ocr"
 )
 
 func TestIconGlyphsAreCenteredInsideTheirButtons(t *testing.T) {
@@ -192,5 +194,46 @@ func TestCanvasUsesANativeMenu(t *testing.T) {
 	a.undo()
 	if len(a.history.Present()) != 1 {
 		t.Fatal("the menu action did not keep undo history")
+	}
+}
+
+func TestTranslateButtonShortcutAndContextMenu(t *testing.T) {
+	a, _ := textApp()
+	defer a.release()
+	cached := ocr.Result{Lines: []ocr.Line{{Text: "Hello Framely"}}}
+	a.ocrCache = &editorOCRCache{
+		pixels:      a.pixels,
+		cornerRatio: a.history.ImageCornerRatio(),
+		annotations: annotationSnapshot(a.history.Present()),
+		result:      cached,
+	}
+	var got []string
+	a.OnOCRTranslateStart = func(context.CancelFunc) (func(ocr.Progress), func(ocr.Result, error)) {
+		return nil, func(res ocr.Result, err error) {
+			if err != nil {
+				t.Errorf("unexpected translate error: %v", err)
+			}
+			got = append(got, res.Text())
+		}
+	}
+	tt := ui.NewTester(a.view, 1100, 400)
+	activate(t, tt, "翻译文字", 1100, 400)
+	if len(got) != 1 || got[0] != "Hello Framely" {
+		t.Fatalf("toolbar translate button: %v", got)
+	}
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyT)
+	if len(got) != 2 || got[1] != "Hello Framely" {
+		t.Fatalf("shortcut translate: %v", got)
+	}
+	canvas, ok := tt.Find("图片画布")
+	if !ok {
+		t.Fatal("missing canvas")
+	}
+	tt.RightClickAt(canvas.X+30, canvas.Y+30)
+	if err := tt.ChooseMenuItem("翻译图片文字"); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 || got[2] != "Hello Framely" {
+		t.Fatalf("context menu translate: %v", got)
 	}
 }

@@ -283,9 +283,21 @@ func (s *application) showPicture(picture editor.Picture, target *mygo.Rectangle
 		}
 	}
 	image.OnGIF = s.showGIF
+	startEditorOCR := func(tab int) func(context.CancelFunc) (func(ocr.Progress), func(ocr.Result, error)) {
+		return func(cancel context.CancelFunc) (func(ocr.Progress), func(ocr.Result, error)) {
+			var source editor.Picture
+			if px, err := image.CloneFlattened(); err == nil && px != nil {
+				if pic, perr := editor.PictureFromPixels(px, "图片"); perr == nil {
+					source = pic
+				}
+			}
+			return s.startOCRModeWithSource(cancel, tab, source)
+		}
+	}
 	image.OnOCRResult = s.showOCR
-	image.OnOCRStart = s.startOCR
-	image.OnOCRTableStart = s.startOCRTable
+	image.OnOCRStart = startEditorOCR(ocrTabWords)
+	image.OnOCRTranslateStart = startEditorOCR(ocrTabTranslate)
+	image.OnOCRTableStart = startEditorOCR(ocrTabTable)
 	image.OnEditorPrefs = s.saveEditorPrefs
 	image.OnPinState = s.refreshTray
 	image.OnClosed = func() {

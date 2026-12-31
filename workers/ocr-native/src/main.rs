@@ -3,6 +3,7 @@ mod marian;
 mod ocr;
 mod ort;
 mod spm;
+mod table;
 
 use std::env;
 use std::io::{self, Read, Write};

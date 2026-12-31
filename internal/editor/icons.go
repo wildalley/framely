@@ -52,6 +52,7 @@ var (
 	iconCapture     = icon("scan-line")
 	iconScroll      = icon("scroll-capture")
 	iconOCR         = icon("text-scan")
+	iconTranslate   = icon("languages")
 	iconClipboard   = icon("clipboard")
 	iconImage       = icon("image-plus")
 	iconFolder      = icon("folder-open")

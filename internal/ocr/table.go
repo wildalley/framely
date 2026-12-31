@@ -5,6 +5,7 @@ import (
 	"encoding/csv"
 	"image"
 	"math"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -12,10 +13,11 @@ import (
 // TableGrid holds visual horizontal and vertical rule coordinates detected
 // from the source image before it is released.
 type TableGrid struct {
-	Width  int   `json:"width,omitempty"`
-	Height int   `json:"height,omitempty"`
-	HLines []int `json:"hLines,omitempty"`
-	VLines []int `json:"vLines,omitempty"`
+	Regions []TableRegion `json:"regions,omitempty"`
+	Width   int           `json:"width,omitempty"`
+	Height  int           `json:"height,omitempty"`
+	HLines  []int         `json:"hLines,omitempty"`
+	VLines  []int         `json:"vLines,omitempty"`
 }
 
 // TableCell is a single logical cell in an extracted table.
@@ -190,6 +192,9 @@ func (t Table) Markdown(headerRow bool) string {
 // Table reconstructs a 2D table from the recognition result and any detected
 // visual gridlines.
 func (r Result) Table() Table {
+	if r.tableLines != nil {
+		return ExtractTable(r.tableLines, r.Grid)
+	}
 	return ExtractTable(r.Lines, r.Grid)
 }
 
@@ -276,14 +281,33 @@ func DetectTableGrid(img *image.RGBA) *TableGrid {
 	}
 
 	minVRun := max(28, h/7)
-	minVSeg := max(16, h/24)
+	// Intersections split a continuous column border into row-height runs.
+	// Bound the run threshold, even for tables thousands of pixels tall.
+	minVSeg := 16
 	minVTotal := max(minVRun, h/3)
+	if h > 16*24 {
+		minVTotal = max(minVRun, h/2)
+	}
+	// Dense worksheets can break every vertical rule into runs shorter
+	// than minVSeg. Count two-sided contrast independently of run length.
+	compact := len(rawH) >= 4 && h <= 512 && w <= 640
 	var rawV []int
 	for x := 2; x < w-2; x++ {
+		support, thin := 0, 0
 		run, maxRun, total := 0, 0, 0
 		for y := 1; y < h-1; y++ {
 			off := y*w + x
 			cur := int(lum[off])
+			if compact {
+				if int(lum[off-2])-cur >= 8 && int(lum[off+2])-cur >= 8 {
+					support++
+				}
+				// A right-aligned digit can touch the second pixel beside
+				// a one-pixel rule on nearly every row of a tiny sheet.
+				if int(lum[off-1])-cur >= 8 && int(lum[off+1])-cur >= 8 {
+					thin++
+				}
+			}
 			smooth := abs(cur-int(lum[off-w])) <= 10 && abs(cur-int(lum[off+w])) <= 10
 			isEdge := false
 			if smooth {
@@ -321,17 +345,105 @@ func DetectTableGrid(img *image.RGBA) *TableGrid {
 		if run > maxRun {
 			maxRun = run
 		}
-		if maxRun >= minVRun || total >= minVTotal {
+		if maxRun >= minVRun || total >= minVTotal || support*5 >= h*4 || thin*10 >= h*9 {
 			rawV = append(rawV, x)
 		}
 	}
 
 	hLines := clusterCoords(rawH, 4)
-	vLines := clusterCoords(rawV, 4)
+	vLines := filterVerticalArtifacts(img, lum, hLines, clusterCoords(rawV, 4))
 	if len(hLines) == 0 && len(vLines) == 0 {
 		return nil
 	}
-	return &TableGrid{Width: w, Height: h, HLines: hLines, VLines: vLines}
+	g := &TableGrid{Width: w, Height: h, HLines: hLines, VLines: vLines}
+	if annotated := overlayGroups(img, lum, g); annotated != nil {
+		return annotated
+	}
+	if grouped := groupedGrid(lum, g); grouped != nil {
+		return grouped
+	}
+	if framed := framedGrid(lum, g); framed != nil {
+		return framed
+	}
+	g.Regions = gridRegions(lum, w, hLines, vLines)
+	if len(g.Regions) == 0 {
+		if grouped := parallelGroups(img, lum, g); grouped != nil {
+			return grouped
+		}
+	}
+	// Existing regions can cover only the interior of a tight crop.
+	if sparse := sparseGrid(lum, g); sparse != nil {
+		return sparse
+	}
+	return g
+}
+
+// A repeated vertical stroke in the same character can pass the run
+// detector. Test for contact with the horizontal rules before turning
+// such an outlier into a column. Keep thin but continuous blank fields.
+func filterVerticalArtifacts(img *image.RGBA, lum []byte, ys, xs []int) []int {
+	if len(xs) < 3 || len(ys) < 3 {
+		return xs
+	}
+	out := make([]int, 0, len(xs))
+	for j, x := range xs {
+		if j == 0 || j+1 == len(xs) {
+			out = append(out, x)
+			continue
+		}
+		neighbor := xs[j-1]
+		if xs[j+1]-x < x-neighbor {
+			neighbor = xs[j+1]
+		}
+		gap := abs(neighbor - x)
+		// Allow a wider colored annotation only between broad fields.
+		left := j
+		if neighbor < x {
+			left--
+		}
+		wide := left > 0 && left+2 < len(xs) && xs[left]-xs[left-1] >= 5*gap && xs[left+2]-xs[left+1] >= 5*gap
+		if gap < 12 || gap <= 16 && wide {
+			if redOverlay(img, ys, x, neighbor) {
+				continue
+			}
+		} else if len(xs) >= 5 && len(ys) >= 5 && isolatedStroke(lum, img.Rect.Dx(), ys, x) {
+			continue
+		}
+		out = append(out, x)
+	}
+	return out
+}
+
+// A red callout can run beside a neutral divider. Do not remove
+// same-colored double rules or infer overlays from width alone.
+func redOverlay(img *image.RGBA, ys []int, x, neighbor int) bool {
+	red := 0
+	for y := ys[0]; y < ys[len(ys)-1]; y++ {
+		row := img.Pix[y*img.Stride:]
+		if int(row[x*4])-int(row[x*4+1]) > 120 && abs(int(row[neighbor*4])-int(row[neighbor*4+1])) < 35 {
+			red++
+		}
+	}
+	return red*4 > 3*(ys[len(ys)-1]-ys[0])
+}
+
+// Require a gap at both ends of every band. Never infer a gap from
+// rows that are too short to separate text from the intersections.
+func isolatedStroke(lum []byte, w int, ys []int, x int) bool {
+	for i, y := range ys[1:] {
+		if y-ys[i] < 24 {
+			return false
+		}
+		for _, at := range []int{ys[i] + 3, y - 3} {
+			for col := x - 1; col <= x+1; col++ {
+				k := at*w + col
+				if col < 2 || col >= w-2 || abs(int(lum[k])-int(lum[k-2])) >= 8 || abs(int(lum[k])-int(lum[k+2])) >= 8 {
+					return false
+				}
+			}
+		}
+	}
+	return true
 }
 
 func clusterCoords(coords []int, tol int) []int {
@@ -407,6 +519,50 @@ func medianFloat(vals []float64) float64 {
 
 // ExtractTable reconstructs a 2D Table from OCR lines and optional visual gridlines.
 func ExtractTable(lines []Line, grid *TableGrid) Table {
+	t := extractTable(lines, grid)
+	if t.Source == "grid" && len(t.Rows) >= 4 {
+		joinNames(t, lines)
+	}
+	return t
+}
+
+// Distributed alignment may produce two separate character boxes.
+// Only undo spaces added during layout in a clearly labeled name column.
+func joinNames(t Table, lines []Line) {
+	verbatim := map[string]bool{}
+	for _, l := range lines {
+		if strings.Contains(l.Text, " ") {
+			verbatim[strings.TrimSpace(l.Text)] = true
+		}
+	}
+	for c, header := range t.Rows[0] {
+		if header.Text != "姓名" || header.ColSpan != 1 || header.RowSpan != 1 {
+			continue
+		}
+		peers := 0
+		var split []*TableCell
+		for _, row := range t.Rows[1:] {
+			cell := &row[c]
+			if cell.ColSpan != 1 || cell.RowSpan != 1 {
+				continue
+			}
+			chars := []rune(cell.Text)
+			if len(chars) == 3 && chars[1] == ' ' && !verbatim[cell.Text] && isHanNameChar(chars[0]) && isHanNameChar(chars[2]) {
+				split = append(split, cell)
+			} else if len(chars) >= 2 && len(chars) <= 4 && strings.IndexFunc(cell.Text, func(r rune) bool { return !isHanNameChar(r) }) < 0 {
+				peers++
+			}
+		}
+		if peers >= 2 {
+			for _, cell := range split {
+				cell.Text = strings.Replace(cell.Text, " ", "", 1)
+			}
+		}
+	}
+}
+func isHanNameChar(r rune) bool { return r >= '一' && r <= '鿿' }
+
+func extractTable(lines []Line, grid *TableGrid) Table {
 	boxes := toTextBoxes(lines)
 	if len(boxes) == 0 {
 		return Table{}
@@ -439,16 +595,58 @@ func ExtractTable(lines []Line, grid *TableGrid) Table {
 		maxAllY = math.Max(maxAllY, b.maxY)
 	}
 	medH := math.Max(8, medianFloat(heights))
+	boxes = splitDateNames(grid, boxes)
 
+	if grid != nil && len(grid.Regions) > 0 {
+		if t, ok := grid.extractRegions(boxes, medH); ok {
+			// Alternating fills may hide a column and a row. If only
+			// rows are missing, preserve any explicit merged regions.
+			if len(boxes) > t.NumRows()*t.NumCols() {
+				plain := len(grid.Regions) == t.NumRows()*t.NumCols()
+				if aligned, ok := numericRowsWithGrid(boxes, medH, grid); ok && aligned.NumRows() >= 4 && aligned.NumRows() > t.NumRows() &&
+					(aligned.NumCols() > t.NumCols() || (plain && aligned.NumCols() == t.NumCols())) {
+					return aligned
+				}
+			}
+			return t
+		}
+	}
+	if t, ok := sparseHeading(grid, boxes); ok {
+		return t
+	}
+	if t, ok := splitTightRecords(grid, boxes); ok {
+		return t
+	}
+	if t, ok := measuredBands(grid, boxes); ok {
+		return t
+	}
+	if t, ok := durationRecords(grid, boxes, medH); ok {
+		return t
+	}
+	if t, ok := markedRecords(grid, boxes); ok {
+		return t
+	}
+	if t, ok := repeatedRecords(grid, boxes, medH); ok {
+		return t
+	}
+	if t, ok := croppedRecords(grid, boxes); ok {
+		return t
+	}
+
+	if t, ok := numericRowsWithGrid(boxes, medH, grid); ok {
+		return t
+	}
 	// Filter visual gridlines to interior dividers that actually partition boxes.
 	var interiorH, interiorV []float64
 	if grid != nil {
 		interiorH = filterInteriorDividers(grid.HLines, minAllY+medH*0.4, maxAllY-medH*0.4)
 		interiorV = filterInteriorDividers(grid.VLines, minAllX+4, maxAllX-4)
-		// Drop vertical lines that cut through the middle of most boxes (noise).
-		interiorV = filterCleanVerticalLines(interiorV, boxes)
-		// Drop horizontal lines that cut through the middle of most boxes.
-		interiorH = filterCleanHorizontalLines(interiorH, boxes)
+		// A padded box may cross a rule even though all its neighbors
+		// independently confirm the same row and column.
+		if !regularCellCenters(boxes, interiorH, interiorV) {
+			interiorV = filterCleanVerticalLines(interiorV, boxes)
+			interiorH = filterCleanHorizontalLines(interiorH, boxes)
+		}
 	}
 
 	// Step 1: Partition boxes into logical rows.
@@ -483,7 +681,10 @@ func ExtractTable(lines []Line, grid *TableGrid) Table {
 	var colCuts []float64
 	usedV := false
 	if len(interiorV) > 0 {
-		colCuts = interiorV
+		colCuts = pruneOverlayCuts(interiorV, rowGroups, medH)
+		if len(rowGroups) >= 4 || (len(grid.Regions) == 0 && len(interiorH) == len(rowGroups)-1 && usedH) {
+			colCuts = completeColumnCuts(colCuts, rowGroups, medH)
+		}
 		usedV = true
 	} else {
 		colCuts = discoverColumnCuts(rowGroups, minAllX, maxAllX, medH)
@@ -590,6 +791,39 @@ func filterInteriorDividers(coords []int, minVal, maxVal float64) []float64 {
 	return out
 }
 
+// Trust a compact grid only when each cell contains a distinct center,
+// all rows have a consistent pitch and no center lies near a horizontal
+// rule. Incomplete rows and wrapped text still use the crossing filters.
+func regularCellCenters(boxes []textBox, ys, xs []float64) bool {
+	cols := len(xs) + 1
+	if cols < 2 || len(ys) < 3 || len(boxes)/cols != len(ys)+1 || len(boxes)%cols != 0 {
+		return false
+	}
+	pitch := (ys[len(ys)-1] - ys[0]) / float64(len(ys)-1)
+	if pitch < 7 {
+		return false
+	}
+	for i := 1; i < len(ys); i++ {
+		if math.Abs(ys[i]-ys[i-1]-pitch) > pitch*0.2 {
+			return false
+		}
+	}
+	seen := make([]bool, len(boxes))
+	for _, b := range boxes {
+		row := sort.SearchFloat64s(ys, b.cy)
+		center := ys[0] - pitch/2
+		if row > 0 {
+			center = ys[row-1] + pitch/2
+		}
+		slot := row*cols + columnIndex(b.cx, xs)
+		if math.Abs(b.cy-center) > pitch*0.28 || seen[slot] {
+			return false
+		}
+		seen[slot] = true
+	}
+	return true
+}
+
 func filterCleanVerticalLines(vLines []float64, boxes []textBox) []float64 {
 	if len(vLines) == 0 || len(boxes) == 0 {
 		return nil
@@ -618,9 +852,158 @@ func filterCleanVerticalLines(vLines []float64, boxes []textBox) []float64 {
 	return clean
 }
 
+var clockValue = regexp.MustCompile(`^(?:[01]?[0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?$`)
+
+// Partial vertical rules can hide a whole group of columns. Fill only
+// gutters shared by every row, including the header. Two rules in one
+// gutter may delimit a real blank column, so never collapse them.
+func completeColumnCuts(cuts []float64, rows [][]textBox, medH float64) []float64 {
+	if len(rows) < 2 || len(cuts) == 0 || len(rows[0]) <= len(cuts)+1 {
+		return cuts
+	}
+	n := len(rows[0])
+	// A callout can obscure one divider on a short sheet. Require
+	// individually aligned fields, not just spaces between words.
+	short := len(rows) < 4
+	if short && n != len(cuts)+2 {
+		return cuts
+	}
+	var header []textBox
+	left, right := make([]float64, n-1), make([]float64, n-1)
+	for r, row := range rows {
+		if len(row) != n {
+			return cuts
+		}
+		// Geometric groups arrive in reading order, but band contents
+		// can also come directly from the detector.
+		ordered := append([]textBox(nil), row...)
+		sort.Slice(ordered, func(i, j int) bool { return ordered[i].cx < ordered[j].cx })
+		if r == 0 {
+			header = ordered
+		}
+		for j, b := range ordered {
+			if math.Abs(b.cy-ordered[0].cy) > medH*0.4 {
+				return cuts
+			}
+			if short && r > 0 && (math.Abs(b.cx-header[j].cx) > medH*.45 ||
+				(!plainAmount.MatchString(b.text) && !clockValue.MatchString(b.text))) {
+				return cuts
+			}
+			if j == 0 {
+				continue
+			}
+			if r == 0 {
+				left[j-1], right[j-1] = ordered[j-1].maxX, b.minX
+			} else {
+				left[j-1] = math.Max(left[j-1], ordered[j-1].maxX)
+				right[j-1] = math.Min(right[j-1], b.minX)
+			}
+		}
+	}
+	out := make([]float64, 0, n-1)
+	used := 0
+	for i, l := range left {
+		h := right[i]
+		if h-l < math.Max(4, medH*0.35) {
+			return cuts
+		}
+		cut := (l + h) / 2
+		if used < len(cuts) && cuts[used] <= h {
+			if cuts[used] < l {
+				return cuts
+			}
+			cut = cuts[used]
+			used++
+		}
+		out = append(out, cut)
+	}
+	if used != len(cuts) {
+		return cuts
+	}
+	return out
+}
+
+// A selection rectangle can add a second vertical rule inside one
+// column. Require a header crossing it, aligned text beneath that header,
+// and no text centers in the narrow strip beside the real divider.
+// Explicit merged regions have already been handled by ExtractTable.
+func pruneOverlayCuts(cuts []float64, rows [][]textBox, medH float64) []float64 {
+	if len(cuts) < 2 || len(rows) < 4 || len(rows[0]) != len(cuts) {
+		return cuts
+	}
+	counts := make([]int, len(cuts)+1)
+	for r, row := range rows {
+		if len(row) != len(cuts) {
+			return cuts
+		}
+		for _, b := range row {
+			col := columnIndex(b.cx, cuts)
+			if counts[col] != r {
+				return cuts
+			}
+			counts[col]++
+		}
+	}
+	gap := -1
+	for i, n := range counts {
+		if n == 0 && i > 0 && i < len(cuts) {
+			gap = i
+		} else if n != len(rows) {
+			return cuts
+		}
+	}
+	if gap < 0 || cuts[gap]-cuts[gap-1] > 2*medH {
+		return cuts
+	}
+	for _, header := range rows[0] {
+		col := columnIndex(header.cx, cuts)
+		drop := -1
+		if col == gap+1 && header.minX+4 < cuts[gap] && header.minX >= cuts[gap-1]-2 {
+			drop = gap
+		}
+		if col == gap-1 && header.maxX-4 > cuts[gap-1] && header.maxX <= cuts[gap]+2 {
+			drop = gap - 1
+		}
+		if drop < 0 {
+			continue
+		}
+		aligned := 0
+		for _, row := range rows[1:] {
+			for _, b := range row {
+				if columnIndex(b.cx, cuts) == col && math.Abs(b.cx-header.cx) <= medH*0.5 {
+					aligned++
+					break
+				}
+			}
+		}
+		if aligned == len(rows)-1 {
+			return append(cuts[:drop], cuts[drop+1:]...)
+		}
+	}
+	return cuts
+}
+
 func filterCleanHorizontalLines(hLines []float64, boxes []textBox) []float64 {
 	if len(hLines) == 0 || len(boxes) == 0 {
 		return nil
+	}
+	// Padded detection boxes can overlap both end dividers. If every
+	// horizontal band has exactly one well-centered box, trust the bands
+	// even when the first or last box would otherwise count as crossing.
+	if len(boxes) >= 4 && len(hLines) == len(boxes)-1 {
+		seen := make([]bool, len(boxes))
+		valid := true
+		for _, b := range boxes {
+			i := sort.SearchFloat64s(hLines, b.cy)
+			if seen[i] || (i > 0 && b.cy-hLines[i-1] < b.h*0.2) || (i < len(hLines) && hLines[i]-b.cy < b.h*0.2) {
+				valid = false
+				break
+			}
+			seen[i] = true
+		}
+		if valid {
+			return hLines
+		}
 	}
 	var clean []float64
 	for _, y := range hLines {
@@ -668,6 +1051,10 @@ func shouldSplitBand(subRows [][]textBox) bool {
 }
 
 func clusterRowsByGeometry(boxes []textBox, medH float64) [][]textBox {
+	return groupTextRows(boxes, medH, true)
+}
+
+func groupTextRows(boxes []textBox, medH float64, allowOverlap bool) [][]textBox {
 	if len(boxes) == 0 {
 		return nil
 	}
@@ -692,7 +1079,7 @@ func clusterRowsByGeometry(boxes []textBox, medH float64) [][]textBox {
 			avgCY := cur.sumCY / float64(len(cur.boxes))
 			overlap := math.Min(cur.maxY, b.maxY) - math.Max(cur.minY, b.minY)
 			minH := math.Min(cur.maxY-cur.minY, b.h)
-			if overlap >= 0.42*minH || math.Abs(b.cy-avgCY) <= 0.45*math.Min(b.h, medH) {
+			if (allowOverlap && overlap >= 0.42*minH) || math.Abs(b.cy-avgCY) <= 0.45*math.Min(b.h, medH) {
 				cur.boxes = append(cur.boxes, b)
 				cur.minY = math.Min(cur.minY, b.minY)
 				cur.maxY = math.Max(cur.maxY, b.maxY)

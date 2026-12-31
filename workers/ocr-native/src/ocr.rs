@@ -10,7 +10,7 @@ const MAX_LINES: usize = 20_000;
 
 const DET_THRESH: f32 = 0.3;
 const DET_BOX_THRESH: f32 = 0.5;
-const DET_MAX_CANDIDATES: usize = 1000;
+pub(crate) const DET_MAX_CANDIDATES: usize = 1000;
 const DET_UNCLIP_RATIO: f64 = 1.6;
 const DET_MIN_SIZE: f64 = 3.0;
 
@@ -22,7 +22,7 @@ const CLS_THRESH: f32 = 0.9;
 const REC_H: usize = 48;
 const REC_BASE_W: usize = 320;
 const REC_BATCH: usize = 6;
-const TEXT_SCORE_THRESH: f32 = 0.5;
+pub(crate) const TEXT_SCORE_THRESH: f32 = 0.5;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Point {
@@ -114,10 +114,10 @@ pub fn tile_origins(length: usize) -> Vec<usize> {
 }
 
 pub struct OcrEngine {
-    _rt: Runtime,
     det: Session,
     cls: Session,
     rec: Session,
+    _rt: Runtime,
     dict: Vec<String>,
 }
 
@@ -188,31 +188,47 @@ impl OcrEngine {
         let ys = tile_origins(h);
         let total = xs.len() * ys.len();
         let mut all_lines = Vec::new();
+        let seams = crate::table::row_seams(image, &ys);
 
         for (yi, &y) in ys.iter().enumerate() {
             for (xi, &x) in xs.iter().enumerate() {
                 let tile_idx = yi * xs.len() + xi + 1;
                 let tile = image.crop(x, y, (x + TILE).min(w), (y + TILE).min(h));
-                let detected = self.recognize_tile(&tile)?;
+                let layout = crate::table::compact::inspect(&tile);
+                let scale = layout.as_ref().map_or_else(
+                    || crate::table::compact::tinted::tiny_scale(&tile),
+                    |g| g.scale,
+                );
+                let mut detected = if scale > 1 {
+                    self.recognize_tile(&enlarge(&tile, scale))?
+                } else {
+                    self.recognize_tile(&tile)?
+                };
 
-                let top = if yi == 0 {
-                    y as f64
-                } else {
-                    (ys[yi - 1] + TILE + y) as f64 / 2.0
-                };
-                let bottom = if yi == ys.len() - 1 {
-                    h as f64
-                } else {
-                    (y + TILE + ys[yi + 1]) as f64 / 2.0
-                };
+                if let Some(grid) = layout {
+                    grid.recheck(&tile, &mut detected, |views| self.run_rec(views))?;
+                }
+                if scale == 1 {
+                    crate::table::compact::tinted::recover(&tile, &mut detected, |views| {
+                        self.run_rec(views)
+                    })?;
+                    crate::table::compact::faint::recover(&tile, &mut detected, |views| {
+                        self.run_rec(views)
+                    })?;
+                    crate::table::compact::selected::recover(&tile, &mut detected, |views| {
+                        self.run_rec(views)
+                    })?;
+                }
+                let top = seams[yi] as f64;
+                let bottom = seams[yi + 1] as f64;
 
                 let mut batch = Vec::new();
                 for (pts, text, score) in detected {
                     let mut mapped = [Point { x: 0.0, y: 0.0 }; 4];
                     let mut cy = 0.0;
                     for i in 0..4 {
-                        let px = (pts[i].x + x as f64).clamp(0.0, w as f64);
-                        let py = (pts[i].y + y as f64).clamp(0.0, h as f64);
+                        let px = (pts[i].x / scale as f64 + x as f64).clamp(0.0, w as f64);
+                        let py = (pts[i].y / scale as f64 + y as f64).clamp(0.0, h as f64);
                         mapped[i] = Point { x: px, y: py };
                         cy += py;
                     }
@@ -240,6 +256,7 @@ impl OcrEngine {
 
     fn recognize_tile(&self, tile: &RgbImage) -> Result<Vec<([Point; 4], String, f32)>, String> {
         let mut boxes = self.run_det(tile)?;
+        let grid = crate::table::refine(tile, &mut boxes);
         if boxes.is_empty() {
             return Ok(Vec::new());
         }
@@ -254,9 +271,49 @@ impl OcrEngine {
             crops.push(crop);
         }
 
-        self.run_cls(&mut crops)?;
-        let rec_results = self.run_rec(&crops)?;
+        let rotated = self.run_cls(&mut crops)?;
+        let mut rec_results = self.run_rec(&crops)?;
+        {
+            use crate::table::orientation;
+            let mut ids = if grid.is_some() {
+                orientation::numeric_retries(&rec_results, &rotated)
+            } else {
+                orientation::aligned_retries(&boxes, &rec_results, &rotated)
+            };
+            // Only reconsider horizontal labels. Avoid large duplicate crops.
+            ids.retain(|&i| {
+                let b = &boxes[i];
+                b[2].y - b[0].y < (b[2].x - b[0].x) * 1.5
+                    && crops[i].width <= 256
+                    && crops[i].height <= 64
+            });
+            if !ids.is_empty() {
+                let originals: Vec<_> = ids
+                    .iter()
+                    .map(|&i| {
+                        let mut crop = crops[i].clone();
+                        crop.rotate_180();
+                        crop
+                    })
+                    .collect();
+                for (i, reading) in ids.into_iter().zip(self.run_rec(&originals)?) {
+                    let ok = if grid.is_some() {
+                        orientation::prefer_original(&rec_results[i], &reading)
+                    } else {
+                        orientation::prefer_aligned(&rec_results[i], &reading)
+                    };
+                    if ok {
+                        rec_results[i] = reading;
+                    }
+                }
+            }
+        }
+        if let Some(grid) = grid {
+            grid.edge_checks(tile, &boxes, &mut rec_results, |batch| self.run_rec(batch))?;
+            grid.retry(tile, &boxes, &mut rec_results, |batch| self.run_rec(batch))?;
+        }
 
+        crate::table::arrow_numbers(tile, &boxes, &mut rec_results, |views| self.run_rec(views))?;
         let mut out = Vec::with_capacity(boxes.len());
         for (b, (text, score)) in boxes.into_iter().zip(rec_results.into_iter()) {
             if !text.trim().is_empty() && score >= TEXT_SCORE_THRESH {
@@ -300,7 +357,8 @@ impl OcrEngine {
         ))
     }
 
-    fn run_cls(&self, crops: &mut [RgbImage]) -> Result<(), String> {
+    fn run_cls(&self, crops: &mut [RgbImage]) -> Result<Vec<bool>, String> {
+        let mut rotated = vec![false; crops.len()];
         let mut start = 0;
         while start < crops.len() {
             let end = (start + CLS_BATCH).min(crops.len());
@@ -326,12 +384,13 @@ impl OcrEngine {
                     let p1 = out.data[bi * classes + 1];
                     if p1 > p0 && p1 >= CLS_THRESH {
                         crops[start + bi].rotate_180();
+                        rotated[start + bi] = true;
                     }
                 }
             }
             start = end;
         }
-        Ok(())
+        Ok(rotated)
     }
 
     fn run_rec(&self, crops: &[RgbImage]) -> Result<Vec<(String, f32)>, String> {
@@ -468,6 +527,23 @@ fn sample_bilinear(img: &RgbImage, fx: f64, fy: f64) -> [f32; 3] {
         out[c] = top + (bot - top) * dy;
     }
     out
+}
+
+fn enlarge(img: &RgbImage, scale: usize) -> RgbImage {
+    let width = img.width * scale;
+    let height = img.height * scale;
+    let mut data = Vec::with_capacity(width * height * 3);
+    let src = |p: usize| (p as f64 + 0.5) / scale as f64 - 0.5;
+    for y in 0..height {
+        for x in 0..width {
+            data.extend(sample_bilinear(img, src(x), src(y)).map(|v| v.round() as u8));
+        }
+    }
+    RgbImage {
+        width,
+        height,
+        data,
+    }
 }
 
 fn resize_and_normalize_bgr_nchw(img: &RgbImage, dst_w: usize, dst_h: usize) -> Vec<f32> {
@@ -814,7 +890,11 @@ pub fn order_quad_clockwise(pts: [Point; 4]) -> [Point; 4] {
 }
 
 fn sort_boxes_reading_order(boxes: &mut [[Point; 4]]) {
-    boxes.sort_by(|a, b| a[0].y.total_cmp(&b[0].y).then_with(|| a[0].x.total_cmp(&b[0].x)));
+    boxes.sort_by(|a, b| {
+        a[0].y
+            .total_cmp(&b[0].y)
+            .then_with(|| a[0].x.total_cmp(&b[0].x))
+    });
     for i in 0..boxes.len().saturating_sub(1) {
         let mut j = i;
         while j + 1 > 0 {
@@ -855,11 +935,26 @@ pub fn perspective_crop(img: &RgbImage, pts: &[Point; 4]) -> RgbImage {
     let h = match solve_homography(&dst, pts) {
         Some(m) => m,
         None => {
-            let x0 = pts.iter().map(|p| p.x).fold(f64::INFINITY, f64::min).floor().max(0.0) as usize;
-            let y0 = pts.iter().map(|p| p.y).fold(f64::INFINITY, f64::min).floor().max(0.0) as usize;
+            let x0 = pts
+                .iter()
+                .map(|p| p.x)
+                .fold(f64::INFINITY, f64::min)
+                .floor()
+                .max(0.0) as usize;
+            let y0 = pts
+                .iter()
+                .map(|p| p.y)
+                .fold(f64::INFINITY, f64::min)
+                .floor()
+                .max(0.0) as usize;
             let x1 = (pts.iter().map(|p| p.x).fold(0.0, f64::max).ceil() as usize).min(img.width);
             let y1 = (pts.iter().map(|p| p.y).fold(0.0, f64::max).ceil() as usize).min(img.height);
-            return img.crop(x0, y0, x1.max(x0 + 1).min(img.width), y1.max(y0 + 1).min(img.height));
+            return img.crop(
+                x0,
+                y0,
+                x1.max(x0 + 1).min(img.width),
+                y1.max(y0 + 1).min(img.height),
+            );
         }
     };
 

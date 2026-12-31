@@ -63,6 +63,14 @@ var entity = regexp.MustCompile(`(?i)^(?:https?://[^\s<>\x{3000}-\x{303f}\x{4e00
 
 func New(text string, characters bool) *Selection {
 	s := &Selection{Text: text, Characters: characters}
+	var scratch hanScratch
+	if len(text) > 256 {
+		n := utf8.RuneCountInString(text)
+		if !characters {
+			n /= 2
+		}
+		s.Tokens = make([]Token, 0, min(n, 16384))
+	}
 	for i := 0; i < len(text); {
 		r, n := utf8.DecodeRuneInString(text[i:])
 		if unicode.IsSpace(r) {
@@ -85,7 +93,7 @@ func New(text string, characters bool) *Selection {
 					}
 					end += nn
 				}
-				for _, span := range splitHan(text[i:end]) {
+				for _, span := range scratch.split(text[i:end]) {
 					a, b := i+span[0], i+span[1]
 					s.Tokens = append(s.Tokens, Token{Start: a, End: b, Text: text[a:b]})
 				}
@@ -107,15 +115,27 @@ func New(text string, characters bool) *Selection {
 	return s
 }
 
-func splitHan(text string) [][2]int {
-	positions := make([]int, 0, utf8.RuneCountInString(text)+1)
+// Reuse only within one segmentation. Tokens never refer to this scratch.
+type hanScratch struct {
+	positions, next []int
+	score           []float64
+	spans           [][2]int
+}
+
+func (h *hanScratch) split(text string) [][2]int {
+	positions := h.positions[:0]
 	for i := range text {
 		positions = append(positions, i)
 	}
 	positions = append(positions, len(text))
 	n := len(positions) - 1
-	score := make([]float64, n+1)
-	next := make([]int, n)
+	h.positions = positions
+	if cap(h.next) < n {
+		h.next = make([]int, n)
+		h.score = make([]float64, n+1)
+	}
+	score, next := h.score[:n+1], h.next[:n]
+	score[n] = 0
 	for i := n - 1; i >= 0; i-- {
 		score[i], next[i] = score[i+1]-totalLog, i+1
 		for j := i + 2; j <= n && j <= i+8; j++ {
@@ -127,12 +147,13 @@ func splitHan(text string) [][2]int {
 			}
 		}
 	}
-	var spans [][2]int
+	spans := h.spans[:0]
 	for i := 0; i < n; {
 		j := next[i]
 		spans = append(spans, [2]int{positions[i], positions[j]})
 		i = j
 	}
+	h.spans = spans
 	return spans
 }
 

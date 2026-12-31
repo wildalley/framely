@@ -122,18 +122,19 @@ type App struct {
 	selection *ScreenSelection
 	layout    layoutKey
 
-	OnClosed        func()
-	OnPinState      func()
-	OnPaste         func()
-	OnCapture       func()
-	OnScroll        func()
-	OnRecord        func()
-	OnGIF           func()
-	OnSettings      func()
-	OnOCRResult     func(ocr.Result)
-	OnOCRStart      func(context.CancelFunc) (func(ocr.Progress), func(ocr.Result, error))
-	OnOCRTableStart func(context.CancelFunc) (func(ocr.Progress), func(ocr.Result, error))
-	OnEditorPrefs   func(config.EditorPrefs)
+	OnClosed            func()
+	OnPinState          func()
+	OnPaste             func()
+	OnCapture           func()
+	OnScroll            func()
+	OnRecord            func()
+	OnGIF               func()
+	OnSettings          func()
+	OnOCRResult         func(ocr.Result)
+	OnOCRStart          func(context.CancelFunc) (func(ocr.Progress), func(ocr.Result, error))
+	OnOCRTranslateStart func(context.CancelFunc) (func(ocr.Progress), func(ocr.Result, error))
+	OnOCRTableStart     func(context.CancelFunc) (func(ocr.Progress), func(ocr.Result, error))
+	OnEditorPrefs       func(config.EditorPrefs)
 }
 
 func New(cfg config.Config) *App {
@@ -358,6 +359,7 @@ func (a *App) release() {
 	a.ocrRunning, a.ocrCancel, a.ocrCache = false, nil, nil
 	a.OnOCRResult = nil
 	a.OnOCRStart = nil
+	a.OnOCRTranslateStart = nil
 	a.OnOCRTableStart = nil
 	a.OnEditorPrefs = nil
 	a.OnCapture, a.OnScroll, a.OnSettings, a.OnRecord, a.OnGIF = nil, nil, nil, nil, nil

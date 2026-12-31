@@ -8,6 +8,8 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -59,6 +61,7 @@ type ocrWindow struct {
 	status, text    string
 	tab             int
 	characters      bool
+	characterMode   atomic.Bool
 	selection       *ocrtext.Selection
 	rows            [][2]int
 	list            ui.ListState
@@ -74,16 +77,17 @@ type ocrWindow struct {
 
 	// Translation, on the third tab. translator runs off the main thread
 	// through run; later brings its result back while the window is open.
-	translator    func(ctx context.Context, text, target string) (translate.Result, error)
-	run, later    func(func())
-	openSettings  func()
-	provider      string // the service's name, empty when none is set
-	offline       bool   // the service is a model on this computer
-	autoTranslate bool   // switch to the translation once text is recognized
-	target        string // translate.Auto, Chinese or English
-	tr            ocrTranslation
-	trConfig      config.Config
-	trGeneration  uint64 // identifies the request allowed to update the window
+	translator      func(ctx context.Context, text, target string) (translate.Result, error)
+	batchTranslator func(ctx context.Context, texts []string, target string) ([]string, error)
+	run, later      func(func())
+	openSettings    func()
+	provider        string // the service's name, empty when none is set
+	offline         bool   // the service is a model on this computer
+	autoTranslate   bool   // switch to the translation once text is recognized
+	target          string // translate.Auto, Chinese or English
+	tr              ocrTranslation
+	trConfig        config.Config
+	trGeneration    uint64 // identifies the request allowed to update the window
 
 	// In-place image translation state (reuses source pixels retained until close).
 	ocrLines   []ocr.Line
@@ -196,6 +200,10 @@ func (s *application) startOCR(cancel context.CancelFunc) (func(ocr.Progress), f
 	return s.startOCRMode(cancel, ocrTabWords)
 }
 
+func (s *application) startOCRTranslate(cancel context.CancelFunc) (func(ocr.Progress), func(ocr.Result, error)) {
+	return s.startOCRMode(cancel, ocrTabTranslate)
+}
+
 func (s *application) startOCRTable(cancel context.CancelFunc) (func(ocr.Progress), func(ocr.Result, error)) {
 	return s.startOCRMode(cancel, ocrTabTable)
 }
@@ -232,14 +240,21 @@ func (s *application) startOCRModeWithSource(cancel context.CancelFunc, startTab
 	v.running = true
 	v.status = "等待识别…"
 	dispatch := v.later
+	mode := &v.characterMode
 	// Merge and segment on the OCR goroutine; dispatch only prepared text to
 	// the UI, so model progress cannot stall selection or window movement.
 	var lines []ocr.Line
+	var lastPreview time.Time
 	return func(p ocr.Progress) {
 			var next *ocrText
 			if len(p.Lines) > 0 {
 				lines = append(lines, p.Lines...)
-				next = prepareOCRText((ocr.Result{Lines: ocr.MergeLines(lines)}).Text())
+				// Keep every line, but coalesce intermediate segmentation. Completion
+				// always prepares the authoritative result, including the trailing batch.
+				if time.Since(lastPreview) >= 100*time.Millisecond || (p.Total > 0 && p.Completed == p.Total) {
+					next = prepareOCRMode((ocr.Result{Lines: ocr.MergeLines(lines)}).Text(), mode.Load())
+					lastPreview = time.Now()
+				}
 			}
 			dispatch(func() { v.progress(p, next) })
 		}, func(r ocr.Result, err error) {
@@ -247,7 +262,7 @@ func (s *application) startOCRModeWithSource(cancel context.CancelFunc, startTab
 			var next *ocrText
 			var tbl ocr.Table
 			if err == nil {
-				next = prepareOCRText(r.Text())
+				next = prepareOCRMode(r.Text(), mode.Load())
 				tbl = r.Table()
 			}
 			dispatch(func() {
@@ -374,18 +389,22 @@ func (v *ocrWindow) setText(text string, preserve bool) {
 	v.setPrepared(prepareOCRText(text), preserve)
 }
 
-type ocrText struct{ words, characters *ocrtext.Selection }
+type ocrText struct{ selection *ocrtext.Selection }
 
 func prepareOCRText(text string) *ocrText {
-	return &ocrText{words: ocrtext.New(text, false), characters: ocrtext.New(text, true)}
+	return prepareOCRMode(text, false)
+}
+func prepareOCRMode(text string, characters bool) *ocrText {
+	return &ocrText{selection: ocrtext.New(text, characters)}
 }
 
 func (v *ocrWindow) setPrepared(text *ocrText, preserve bool) {
 	v.sweep = ocrSweep{}
 	old := v.selection
-	next := text.words
-	if v.characters {
-		next = text.characters
+	next := text.selection
+	if next.Characters != v.characters {
+		// The toggle may change while a progress update is queued.
+		next = ocrtext.New(next.Text, v.characters)
 	}
 	if preserve && old != nil {
 		next.PreserveFrom(old)
@@ -530,6 +549,7 @@ func (v *ocrWindow) view(c *ui.Context) {
 					}
 					if charToggle.Changed() {
 						v.sweep = ocrSweep{}
+						v.characterMode.Store(v.characters)
 						v.selection.SetCharacters(v.characters)
 						v.rows = v.selection.Rows()
 						v.anchor = -1

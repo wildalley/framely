@@ -146,3 +146,36 @@ func TestOCRTableTabEditCopyAndExportExcel(t *testing.T) {
 		t.Fatal("release did not clear table state")
 	}
 }
+
+func TestEditMergedTable(t *testing.T) {
+	v := newOCRWindow()
+	covered := ocr.TableCell{Covered: true}
+	single := ocr.TableCell{RowSpan: 1, ColSpan: 1, Text: "next"}
+	v.setTable(ocr.Table{Rows: [][]ocr.TableCell{
+		{single, {Text: "group", RowSpan: 3, ColSpan: 2}, covered, single},
+		{single, covered, covered, single},
+		{single, covered, covered, single},
+	}})
+	v.tab = ocrTabTable
+	uiTest := ui.NewTester(v.view, 760, 620)
+	if err := uiTest.Click("单元格 B1："); err != nil {
+		t.Fatal(err)
+	}
+	if v.tableEditRow != 0 || v.tableEditCol != 1 {
+		t.Fatal("continuation did not select anchor")
+	}
+	v.selectTableCell(2, 2)
+	if v.tableEditRow != 0 || v.tableEditCol != 1 {
+		t.Fatal("wrong anchor")
+	}
+	v.deleteTableCol(1)
+	v.deleteTableRow(0)
+	cell := v.table.Rows[0][1]
+	if cell.Text != "group" || cell.RowSpan != 2 || cell.ColSpan != 1 || v.table.Rows[1][0].ColSpan != 1 || !v.table.Rows[1][1].Covered {
+		t.Fatal(v.table)
+	}
+	v.deleteTableRow(1)
+	if v.table.Rows[0][1].RowSpan != 1 {
+		t.Fatal(v.table)
+	}
+}

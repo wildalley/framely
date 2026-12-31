@@ -39,9 +39,18 @@ func (v *ocrWindow) selectTableCell(r, c int) {
 		v.tableEditRow, v.tableEditCol = -1, -1
 		return
 	}
-	// If a covered cell is somehow targeted, walk left to its anchor.
-	for c > 0 && v.table.Rows[r][c].Covered {
-		c--
+	if v.table.Rows[r][c].Covered {
+		for y := r; y >= 0; y-- {
+			for x := c; x >= 0; x-- {
+				cell := v.table.Rows[y][x]
+				if !cell.Covered && x+cell.ColSpan > c && y+cell.RowSpan > r {
+					v.tableEditRow, v.tableEditCol = y, x
+					return
+				}
+			}
+		}
+		v.tableEditRow, v.tableEditCol = -1, -1
+		return
 	}
 	v.tableEditRow, v.tableEditCol = r, c
 }
@@ -50,42 +59,50 @@ func (v *ocrWindow) deleteTableRow(r int) {
 	if r < 0 || r >= v.table.NumRows() || v.table.NumRows() <= 1 {
 		return
 	}
-	v.table.Rows = append(v.table.Rows[:r], v.table.Rows[r+1:]...)
-	if v.tableEditRow >= v.table.NumRows() {
-		v.tableEditRow = v.table.NumRows() - 1
+	rows := v.table.Rows
+	for y := 0; y <= r; y++ {
+		for x, cell := range rows[y] {
+			if cell.RowSpan <= 1 || y+cell.RowSpan <= r {
+				continue
+			}
+			cell.RowSpan--
+			if y == r {
+				rows[y+1][x] = cell
+			} else {
+				rows[y][x] = cell
+			}
+		}
 	}
+	v.table.Rows = append(rows[:r], rows[r+1:]...)
+	if v.tableEditRow > r {
+		v.tableEditRow--
+	}
+	v.selectTableCell(min(v.tableEditRow, v.table.NumRows()-1), v.tableEditCol)
 }
 
 func (v *ocrWindow) deleteTableCol(col int) {
-	cols := v.table.NumCols()
-	if col < 0 || col >= cols || cols <= 1 {
+	if col < 0 || col >= v.table.NumCols() || v.table.NumCols() <= 1 {
 		return
 	}
-	for r := range v.table.Rows {
-		row := v.table.Rows[r]
-		if row[col].ColSpan > 1 && col+1 < cols && row[col+1].Covered {
-			// Preserve the spanning cell's text in the next column when removing its left edge.
-			row[col+1] = ocr.TableCell{Text: row[col].Text, ColSpan: row[col].ColSpan - 1, RowSpan: row[col].RowSpan}
-		}
-		nr := make([]ocr.TableCell, 0, cols-1)
-		nr = append(nr, row[:col]...)
-		nr = append(nr, row[col+1:]...)
-		// Recalculate ColSpans cleanly.
-		for i := 0; i < len(nr); i++ {
-			if nr[i].Covered {
+	for r, row := range v.table.Rows {
+		for x := 0; x <= col; x++ {
+			cell := row[x]
+			if cell.ColSpan <= 1 || x+cell.ColSpan <= col {
 				continue
 			}
-			span := 1
-			for i+span < len(nr) && nr[i+span].Covered {
-				span++
+			cell.ColSpan--
+			if x == col {
+				row[x+1] = cell
+			} else {
+				row[x] = cell
 			}
-			nr[i].ColSpan = span
 		}
-		v.table.Rows[r] = nr
+		v.table.Rows[r] = append(row[:col], row[col+1:]...)
 	}
-	if v.tableEditCol >= v.table.NumCols() {
-		v.tableEditCol = v.table.NumCols() - 1
+	if v.tableEditCol > col {
+		v.tableEditCol--
 	}
+	v.selectTableCell(v.tableEditRow, min(v.tableEditCol, v.table.NumCols()-1))
 }
 
 func tableSourceLabel(source string) string {
@@ -203,8 +220,8 @@ func (v *ocrWindow) tableView(c *ui.Context) {
 			inp := ui.TextInput(c.Key(fmt.Sprintf("table-edit-%d-%d", v.tableEditRow, v.tableEditCol)), &cell.Text).
 				Label("编辑单元格 " + coord).Grow(1).MinWidth(80)
 			if inp.Submitted() {
-				if v.tableEditRow+1 < v.table.NumRows() {
-					v.selectTableCell(v.tableEditRow+1, v.tableEditCol)
+				if next := v.tableEditRow + max(1, cell.RowSpan); next < v.table.NumRows() {
+					v.selectTableCell(next, v.tableEditCol)
 				} else {
 					v.tableEditRow, v.tableEditCol = -1, -1
 				}
@@ -260,7 +277,8 @@ func (v *ocrWindow) tableView(c *ui.Context) {
 					}
 				})
 
-				// Data rows
+				// A vertical continuation still occupies its full column width.
+				anchors := make([]int, len(colW))
 				for r, row := range v.table.Rows {
 					isHeader := v.tableHeader && r == 0
 					rowBg := evenRowBg
@@ -279,16 +297,21 @@ func (v *ocrWindow) tableView(c *ui.Context) {
 
 						for col := 0; col < len(row); col++ {
 							cell := row[col]
+							anchor := r
 							if cell.Covered {
-								continue
+								anchor = anchors[col]
+								cell = v.table.Rows[anchor][col]
+								cell.Text = ""
+							} else {
+								anchors[col] = r
 							}
 							span := max(1, cell.ColSpan)
 							cellW := float32(0)
 							for k := 0; k < span && col+k < len(colW); k++ {
 								cellW += colW[col+k]
 							}
-							selected := r == v.tableEditRow && col == v.tableEditCol
-							coord := fmt.Sprintf("%s%d", ocr.ExcelColName(col), r+1)
+							selected := anchor == v.tableEditRow && col == v.tableEditCol
+							coord := fmt.Sprintf("%s%d", ocr.ExcelColName(col), anchor+1)
 							cellEl := ui.ButtonBase(c.Key(fmt.Sprintf("tc-%d-%d", r, col))).
 								Label(fmt.Sprintf("单元格 %s：%s", coord, cell.Text)).
 								Width(cellW).MinHeight(34).Padding(6, 9).Justify(ui.Center).AlignItems(ui.Start)
@@ -306,8 +329,9 @@ func (v *ocrWindow) tableView(c *ui.Context) {
 								}
 							})
 							if cellEl.Clicked() {
-								v.selectTableCell(r, col)
+								v.selectTableCell(anchor, col)
 							}
+							col += span - 1
 						}
 					})
 				}

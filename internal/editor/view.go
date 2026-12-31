@@ -71,6 +71,7 @@ func ShortcutRows() [][2]string {
 		[2]string{mod + "+Shift+S", "新截图"},
 		[2]string{mod + "+Shift+L", "长截图"},
 		[2]string{mod + "+Shift+O", "识别图片文字"},
+		[2]string{mod + "+Shift+T", "翻译图片文字"},
 		[2]string{mod + "+,", "设置与快捷键"},
 		[2]string{mod + "++ / " + mod + "+-", "放大 / 缩小"},
 		[2]string{mod + "+0", "100%"},
@@ -270,6 +271,9 @@ func (a *App) shortcuts(c *ui.Context) {
 	if a.image != nil {
 		if !typing && c.Shortcut(ui.Cmd|ui.Shift, ui.KeyO) {
 			a.recognize(false)
+		}
+		if !typing && c.Shortcut(ui.Cmd|ui.Shift, ui.KeyT) {
+			a.recognizeTranslate(false)
 		}
 		if c.Shortcut(ui.Cmd, ui.KeyS) {
 			a.Save()
@@ -725,7 +729,7 @@ func (a *App) bottomBar(c *ui.Context, width float32) ui.Element {
 			if a.ocrRunning {
 				ocrLabel = "取消文字识别"
 			}
-			if iconStateButtonTip(c, "ocr", iconOCR, ocrLabel, "识别当前图片中的文字 ("+commandKey()+"+Shift+O)；右键画布可框选识别", a.ocrRunning, a.OnOCRResult == nil || a.busy).Clicked() {
+			if iconStateButtonTip(c, "ocr", iconOCR, ocrLabel, "识别当前图片中的文字 ("+commandKey()+"+Shift+O)；右键画布可框选识别", a.ocrRunning, (a.OnOCRResult == nil && a.OnOCRStart == nil) || a.busy).Clicked() {
 				if a.ocrRunning {
 					if a.ocrCancel != nil {
 						a.ocrCancel()
@@ -740,6 +744,10 @@ func (a *App) bottomBar(c *ui.Context, width float32) ui.Element {
 			}
 
 			iconButton(c, "save", iconDownload, "保存图片 ("+commandKey()+"+S)", a.busy).Menu(a.imageMenu)
+
+			if iconButtonTip(c, "translate", iconTranslate, "翻译文字", "翻译当前图片中的文字 ("+commandKey()+"+Shift+T)；右键画布可框选翻译", a.ocrRunning || (a.OnOCRTranslateStart == nil && a.OnOCRResult == nil) || a.busy).Clicked() {
+				a.recognizeTranslate(false)
+			}
 
 			toolbarDivider(c, "div-capture")
 
@@ -907,11 +915,17 @@ func (a *App) contextMenu(m *ui.Menu) {
 		a.OnGIF()
 	}
 	m.Separator()
-	if m.Item("识别图片文字").Disabled(a.ocrRunning || a.OnOCRResult == nil).Chosen() {
+	if m.Item("识别图片文字").Disabled(a.ocrRunning || (a.OnOCRStart == nil && a.OnOCRResult == nil)).Chosen() {
 		a.recognize(false)
 	}
-	if m.Item("框选识别文字").Disabled(a.ocrRunning || a.OnOCRResult == nil).Chosen() {
+	if m.Item("框选识别文字").Disabled(a.ocrRunning || (a.OnOCRStart == nil && a.OnOCRResult == nil)).Chosen() {
 		a.recognize(true)
+	}
+	if m.Item("翻译图片文字").Disabled(a.ocrRunning || (a.OnOCRTranslateStart == nil && a.OnOCRResult == nil)).Chosen() {
+		a.recognizeTranslate(false)
+	}
+	if m.Item("框选翻译文字").Disabled(a.ocrRunning || (a.OnOCRTranslateStart == nil && a.OnOCRResult == nil)).Chosen() {
+		a.recognizeTranslate(true)
 	}
 	if m.Item("识别表格 / 导出 Excel").Disabled(a.ocrRunning || (a.OnOCRTableStart == nil && a.OnOCRResult == nil)).Chosen() {
 		a.recognizeTable(false)
