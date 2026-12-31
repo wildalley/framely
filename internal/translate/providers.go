@@ -56,8 +56,21 @@ func deepL(ctx context.Context, o Options, text, target string) (string, error) 
 		endpoint = o.Endpoint
 	}
 	lang := "ZH-HANS"
-	if target == English {
+	switch target {
+	case English:
 		lang = "EN-US"
+	case Japanese:
+		lang = "JA"
+	case Korean:
+		lang = "KO"
+	case French:
+		lang = "FR"
+	case German:
+		lang = "DE"
+	case Spanish:
+		lang = "ES"
+	case Russian:
+		lang = "RU"
 	}
 	body, _ := json.Marshal(map[string]any{"text": []string{text}, "target_lang": lang})
 	header := http.Header{"Content-Type": {"application/json"}, "Authorization": {"DeepL-Auth-Key " + strings.TrimSpace(o.Key)}}
@@ -84,7 +97,18 @@ func baidu(ctx context.Context, o Options, text, target string) (string, error) 
 	id, key := strings.TrimSpace(o.ID), strings.TrimSpace(o.Key)
 	salt := strconv.FormatInt(o.now().UnixNano(), 10)
 	sum := md5.Sum([]byte(id + text + salt + key))
-	form := url.Values{"q": {text}, "from": {"auto"}, "to": {target}, "appid": {id}, "salt": {salt}, "sign": {hex.EncodeToString(sum[:])}}
+	to := target
+	switch target {
+	case Japanese:
+		to = "jp"
+	case Korean:
+		to = "kor"
+	case French:
+		to = "fra"
+	case Spanish:
+		to = "spa"
+	}
+	form := url.Values{"q": {text}, "from": {"auto"}, "to": {to}, "appid": {id}, "salt": {salt}, "sign": {hex.EncodeToString(sum[:])}}
 	header := http.Header{"Content-Type": {"application/x-www-form-urlencoded"}}
 	var out struct {
 		Code    string `json:"error_code"`
@@ -192,10 +216,7 @@ func openAI(ctx context.Context, o Options, text, target string) (string, error)
 	if o.Endpoint != "" {
 		endpoint = o.Endpoint
 	}
-	language := "Simplified Chinese"
-	if target == English {
-		language = "English"
-	}
+	language := TargetPromptName(target)
 	body, _ := json.Marshal(map[string]any{
 		"model":       strings.TrimSpace(o.Model),
 		"temperature": 0,
@@ -204,7 +225,10 @@ func openAI(ctx context.Context, o Options, text, target string) (string, error)
 			{"role": "user", "content": text},
 		},
 	})
-	header := http.Header{"Content-Type": {"application/json"}, "Authorization": {"Bearer " + strings.TrimSpace(o.Key)}}
+	header := http.Header{"Content-Type": {"application/json"}}
+	if key := strings.TrimSpace(o.Key); key != "" {
+		header.Set("Authorization", "Bearer "+key)
+	}
 	var out struct {
 		Choices []struct {
 			Message struct {
@@ -219,4 +243,53 @@ func openAI(ctx context.Context, o Options, text, target string) (string, error)
 		return "", errors.New("大模型：没有返回译文")
 	}
 	return out.Choices[0].Message.Content, nil
+}
+
+// ListOpenAIModels queries GET <baseURL>/models on an OpenAI-compatible
+// endpoint (such as Ollama, LM Studio, or llama-server) and returns model IDs.
+func ListOpenAIModels(ctx context.Context, client *http.Client, baseURL, key string) ([]string, error) {
+	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if base == "" {
+		base = "https://api.openai.com/v1"
+	}
+	endpoint := base + "/models"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, fmt.Errorf("模型列表地址无效：%w", err)
+	}
+	if err := translationurl.ValidateURL(req.URL); err != nil {
+		return nil, err
+	}
+	if k := strings.TrimSpace(key); k != "" {
+		req.Header.Set("Authorization", "Bearer "+k)
+	}
+	res, err := translationClient(client).Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, fmt.Errorf("无法连接服务：%w", err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode/100 != 2 {
+		return nil, statusError("模型列表", res)
+	}
+	var out struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(io.LimitReader(res.Body, readLimit)).Decode(&out); err != nil {
+		return nil, fmt.Errorf("无法解析模型列表：%w", err)
+	}
+	models := make([]string, 0, len(out.Data))
+	for _, item := range out.Data {
+		if id := strings.TrimSpace(item.ID); id != "" {
+			models = append(models, id)
+		}
+	}
+	if len(models) == 0 {
+		return nil, errors.New("未发现可用模型，请先在本地服务中拉取或加载模型")
+	}
+	return models, nil
 }

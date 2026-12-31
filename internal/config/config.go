@@ -46,6 +46,12 @@ type Config struct {
 	// TranslateBaseURL and TranslateModel set an OpenAI-compatible service.
 	TranslateBaseURL string `json:"translateBaseURL,omitempty"`
 	TranslateModel   string `json:"translateModel,omitempty"`
+	// TranslateOfflineTier chooses the offline engine: ""/"light" (OPUS-MT /
+	// NLLB-200) or "llm" (local GGUF model via framely-llm / llama-cli).
+	TranslateOfflineTier string `json:"translateOfflineTier,omitempty"`
+	// TranslateLocalGGUF is the absolute path to a downloaded or imported GGUF
+	// model file used when TranslateOfflineTier == "llm".
+	TranslateLocalGGUF string `json:"translateLocalGGUF,omitempty"`
 	// Theme selects the UI color palette: "blue" (default) or "graphite".
 	Theme string `json:"theme,omitempty"`
 	// Appearance selects light/dark mode: "system" (default), "light", or "dark".
@@ -224,6 +230,10 @@ func Load() (c Config, repaired bool) {
 		c.SaveDir = ""
 		repaired = true
 	}
+	if c.TranslateLocalGGUF != "" && !filepath.IsAbs(c.TranslateLocalGGUF) {
+		c.TranslateLocalGGUF = ""
+		repaired = true
+	}
 	normalizedTheme := NormalizeTheme(c.Theme)
 	if c.Theme != "" && c.Theme != normalizedTheme {
 		repaired = true
@@ -272,6 +282,9 @@ func (c Config) ValidationErrors() []ValidationError {
 		if err := translationurl.Validate(c.TranslateBaseURL); err != nil {
 			issues = append(issues, ValidationError{"translateBaseURL", err})
 		}
+	}
+	if c.TranslateLocalGGUF != "" && !filepath.IsAbs(c.TranslateLocalGGUF) {
+		issues = append(issues, ValidationError{"translateLocalGGUF", errors.New("本地 GGUF 模型路径必须是完整路径")})
 	}
 	return append(issues, c.shortcutErrors()...)
 }

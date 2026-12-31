@@ -65,11 +65,41 @@ var Models = []Model{
 	}},
 }
 
-// ModelFor is the model translating into target ("zh" or "en").
+// MultilingualDir is the folder name under the models root for the optional
+// single-model NLLB-200-distilled-600M ONNX multilingual pack.
+const MultilingualDir = "nllb-200"
+
+// InstalledMultilingual reports whether an NLLB-200 ONNX model directory is
+// present under root with the required encoder, decoder, vocab and tokenizer.
+func InstalledMultilingual(root string) bool {
+	dir := filepath.Join(root, MultilingualDir)
+	for _, name := range []string{"encoder_model_quantized.onnx", "decoder_model_quantized.onnx", "vocab.json"} {
+		info, err := os.Stat(filepath.Join(dir, name))
+		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+			return false
+		}
+	}
+	valid := func(name string) bool {
+		info, err := os.Stat(filepath.Join(dir, name))
+		return err == nil && info.Mode().IsRegular() && info.Size() > 0
+	}
+	// Rust selects the shared tokenizer whenever it is a file.
+	if info, err := os.Stat(filepath.Join(dir, "sentencepiece.bpe.model")); err == nil && info.Mode().IsRegular() {
+		return info.Size() > 0
+	}
+	return valid("source.spm") && valid("target.spm")
+}
+
+// ModelFor is the lightweight bilingual model translating into target ("zh" or "en").
 func ModelFor(target string) (Model, bool) {
-	direction := "en-zh"
-	if target == English {
+	var direction string
+	switch target {
+	case Chinese:
+		direction = "en-zh"
+	case English:
 		direction = "zh-en"
+	default:
+		return Model{}, false
 	}
 	for _, m := range Models {
 		if m.Direction == direction {

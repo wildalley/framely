@@ -38,11 +38,19 @@ type settingsWindow struct {
 	streamIssue         string
 
 	// Translation keys being entered; empty keeps what is stored.
-	trID, trKey string
-	trStored    map[string]bool // provider → a key is stored
-	trTesting   bool
-	trResult    string
-	models      map[string]*modelState // direction → offline model
+	trID, trKey     string
+	trStored        map[string]bool // provider → a key is stored
+	trTesting       bool
+	trResult        string
+	trModels        []string // discovered OpenAI-compatible models
+	trModelsLoading bool
+	trModelsNote    string
+	models          map[string]*modelState // direction → offline model
+	llmModels       map[string]*modelState // LocalLLMModel.ID → download state
+	llmRuntimePath  string
+	llmRuntimeErr   string
+	llmRuntimeCheck bool
+	llmUseMirror    bool
 }
 
 func (s *application) showSettings(notice string) {

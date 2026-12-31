@@ -258,3 +258,43 @@ func TestTranslationBlocksCrossHostRedirect(t *testing.T) {
 		t.Fatalf("expected cross-host redirect block, got err=%v", err)
 	}
 }
+
+func TestLocalOpenAIAllowsEmptyKeyAndListsModels(t *testing.T) {
+	srv := server(t, func(r *http.Request, body []byte) (int, string) {
+		if auth := r.Header.Get("Authorization"); auth != "" {
+			t.Errorf("local keyless request sent Authorization: %q", auth)
+		}
+		if r.URL.Path == "/v1/models" {
+			return 200, `{"data":[{"id":"qwen2.5:1.5b"},{"id":"gemma3:1b"}]}`
+		}
+		return 200, `{"choices":[{"message":{"role":"assistant","content":"こんにちは"}}]}`
+	})
+	models, err := ListOpenAIModels(context.Background(), nil, srv.URL+"/v1", "")
+	if err != nil || len(models) != 2 || models[0] != "qwen2.5:1.5b" {
+		t.Fatalf("ListOpenAIModels: %v %v", models, err)
+	}
+	got, err := Translate(context.Background(), Options{
+		Provider: OpenAI,
+		BaseURL:  srv.URL + "/v1",
+		Model:    "qwen2.5:1.5b",
+		Target:   Japanese,
+	}, "Hello")
+	if err != nil || got.Text != "こんにちは" || got.Target != Japanese {
+		t.Fatalf("local OpenAI translate: %+v %v", got, err)
+	}
+}
+
+func TestOfflineMultilingualRoutesToNLLB(t *testing.T) {
+	var gotDir string
+	got, err := Translate(context.Background(), Options{
+		Provider: Offline,
+		Target:   Japanese,
+		Offline: func(_ context.Context, direction string, lines []string) ([]string, error) {
+			gotDir = direction
+			return []string{"こんにちは"}, nil
+		},
+	}, "Hello")
+	if err != nil || gotDir != "nllb:ja" || got.Text != "こんにちは" || got.Target != Japanese {
+		t.Fatalf("dir=%q res=%+v err=%v", gotDir, got, err)
+	}
+}

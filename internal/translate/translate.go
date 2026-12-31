@@ -55,10 +55,62 @@ func (p Provider) NeedsID() bool { return p == Baidu || p == Tencent }
 
 // Target languages.
 const (
-	Auto    = ""   // Chinese text into English, anything else into Chinese
-	Chinese = "zh" // Simplified Chinese
-	English = "en"
+	Auto     = ""   // Chinese text into English, anything else into Chinese
+	Chinese  = "zh" // Simplified Chinese
+	English  = "en"
+	Japanese = "ja"
+	Korean   = "ko"
+	French   = "fr"
+	German   = "de"
+	Spanish  = "es"
+	Russian  = "ru"
 )
+
+// TargetLabel returns the short Chinese display name for a target language code.
+func TargetLabel(code string) string {
+	switch code {
+	case Chinese:
+		return "中文"
+	case English:
+		return "英文"
+	case Japanese:
+		return "日文"
+	case Korean:
+		return "韩文"
+	case French:
+		return "法文"
+	case German:
+		return "德文"
+	case Spanish:
+		return "西班牙文"
+	case Russian:
+		return "俄文"
+	default:
+		return ""
+	}
+}
+
+// TargetPromptName returns the English language name used in LLM prompts.
+func TargetPromptName(code string) string {
+	switch code {
+	case English:
+		return "English"
+	case Japanese:
+		return "Japanese"
+	case Korean:
+		return "Korean"
+	case French:
+		return "French"
+	case German:
+		return "German"
+	case Spanish:
+		return "Spanish"
+	case Russian:
+		return "Russian"
+	default:
+		return "Simplified Chinese"
+	}
+}
 
 // MaxRunes is the most text one translation sends.
 const MaxRunes = 20000
@@ -105,7 +157,10 @@ func Translate(ctx context.Context, o Options, text string) (Result, error) {
 	if o.Provider == Offline {
 		return offline(ctx, o, text, target)
 	}
-	if o.Provider == None || strings.TrimSpace(o.Key) == "" || o.Provider.NeedsID() && strings.TrimSpace(o.ID) == "" {
+	if o.Provider == None || o.Provider.NeedsID() && strings.TrimSpace(o.ID) == "" {
+		return Result{}, ErrNotConfigured
+	}
+	if strings.TrimSpace(o.Key) == "" && !(o.Provider == OpenAI && translationurl.IsLocal(o.BaseURL)) {
 		return Result{}, ErrNotConfigured
 	}
 	if o.Provider == OpenAI && strings.TrimSpace(o.Model) == "" {
@@ -171,12 +226,19 @@ func translationClient(client *http.Client) *http.Client {
 
 // offline translates line by line with a downloaded model.
 func offline(ctx context.Context, o Options, text, target string) (Result, error) {
-	m, ok := ModelFor(target)
-	if !ok || o.Offline == nil {
+	if o.Offline == nil {
+		return Result{}, ErrNotConfigured
+	}
+	var direction string
+	if m, ok := ModelFor(target); ok {
+		direction = m.Direction
+	} else if TargetLabel(target) != "" {
+		direction = "nllb:" + target
+	} else {
 		return Result{}, ErrNotConfigured
 	}
 	lines := strings.Split(text, "\n")
-	out, err := o.Offline(ctx, m.Direction, lines)
+	out, err := o.Offline(ctx, direction, lines)
 	if err != nil {
 		return Result{}, err
 	}

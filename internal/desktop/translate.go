@@ -140,6 +140,9 @@ func translateConfigured(ctx context.Context, cfg config.Config, text, target st
 			c.Key = entered.Key
 		}
 	}
+	if p == translate.Offline && cfg.TranslateOfflineTier == translate.OfflineTierLLM {
+		return translateLocalGGUF(ctx, cfg.TranslateLocalGGUF, text, target)
+	}
 	return translate.Translate(ctx, translate.Options{
 		Provider: p, ID: c.ID, Key: c.Key, BaseURL: cfg.TranslateBaseURL, Model: cfg.TranslateModel, Target: target,
 		Offline: translateOffline,
@@ -173,16 +176,121 @@ var translateOffline = func(ctx context.Context, direction string, lines []strin
 	if err != nil {
 		return nil, err
 	}
+	if strings.HasPrefix(direction, "nllb:") {
+		if translate.InstalledMultilingual(root) {
+			return ocr.Translate(ctx, filepath.Join(root, translate.MultilingualDir), direction, lines)
+		}
+		return nil, &translationSetupError{
+			message: "中英以外的离线翻译需要安装多语言模型（nllb-200），或切换至本机 Ollama / 在线翻译服务。",
+			model:   true,
+			field:   "offlineModel",
+		}
+	}
 	for _, m := range translate.Models {
 		if m.Direction != direction {
 			continue
 		}
-		if !translate.Installed(root, m) {
-			return nil, &translationSetupError{message: fmt.Sprintf("请先下载「%s」离线模型。", m.Label), model: true, field: "offlineModel"}
+		if translate.Installed(root, m) {
+			return ocr.Translate(ctx, filepath.Join(root, direction), direction, lines)
 		}
-		return ocr.Translate(ctx, filepath.Join(root, direction), direction, lines)
+		if translate.InstalledMultilingual(root) {
+			tgt := translate.Chinese
+			if direction == "zh-en" {
+				tgt = translate.English
+			}
+			return ocr.Translate(ctx, filepath.Join(root, translate.MultilingualDir), "nllb:"+tgt, lines)
+		}
+		return nil, &translationSetupError{message: fmt.Sprintf("请先下载「%s」离线模型。", m.Label), model: true, field: "offlineModel"}
 	}
 	return nil, fmt.Errorf("没有 %s 离线模型", direction)
+}
+
+// translateOfflineBatch translates multiple text blocks in a single offline
+// worker invocation so the ONNX model is loaded once instead of once per block.
+func translateOfflineBatch(ctx context.Context, texts []string, target string) ([]string, error) {
+	if len(texts) == 0 {
+		return nil, nil
+	}
+	if target == translate.Auto {
+		target = translate.Detect(strings.Join(texts, "\n"))
+	}
+	var direction string
+	if m, ok := translate.ModelFor(target); ok {
+		direction = m.Direction
+	} else if translate.TargetLabel(target) != "" {
+		direction = "nllb:" + target
+	} else {
+		return nil, translate.ErrNotConfigured
+	}
+	type span struct{ start, end int }
+	spans := make([]span, len(texts))
+	var allLines []string
+	for i, text := range texts {
+		norm := strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n"))
+		if norm == "" {
+			spans[i] = span{len(allLines), len(allLines)}
+			continue
+		}
+		lines := strings.Split(norm, "\n")
+		spans[i] = span{len(allLines), len(allLines) + len(lines)}
+		allLines = append(allLines, lines...)
+	}
+	if len(allLines) == 0 {
+		return make([]string, len(texts)), nil
+	}
+	translated, err := translateOffline(ctx, direction, allLines)
+	if err != nil {
+		return nil, err
+	}
+	if len(translated) != len(allLines) {
+		return nil, errors.New("离线翻译结果行数不符")
+	}
+	out := make([]string, len(texts))
+	for i, sp := range spans {
+		if sp.end > sp.start {
+			out[i] = strings.TrimSpace(strings.Join(translated[sp.start:sp.end], "\n"))
+		}
+	}
+	return out, nil
+}
+
+// translateLocalGGUF runs a downloaded or imported local GGUF model via
+// framely-llm / llama-cli. Tests may replace this hook.
+var translateLocalGGUF = func(ctx context.Context, modelPath, text, target string) (translate.Result, error) {
+	bin, err := localRuntime(modelPath)
+	if err != nil {
+		return translate.Result{}, err
+	}
+	return translate.TranslateLocalGGUF(ctx, bin, modelPath, text, target)
+}
+
+func localRuntime(modelPath string) (string, error) {
+	if strings.TrimSpace(modelPath) == "" || !translate.LocalLLMInstalled(modelPath) {
+		return "", &translationSetupError{
+			message: "请先下载或选择本地 GGUF 大模型文件。",
+			model:   true,
+			field:   "offlineModel",
+		}
+	}
+	root, err := modelsRoot()
+	if err != nil {
+		return "", err
+	}
+	for _, m := range translate.LocalLLMModels {
+		if filepath.Clean(modelPath) == translate.LocalLLMPath(root, m) && !translate.VerifiedLocalLLM(root, m) {
+			return "", &translationSetupError{message: "预置模型校验失败，请重新下载。", model: true, field: "offlineModel"}
+		}
+	}
+	bin, err := translate.FindLocalLLMRuntime(root)
+	if err != nil {
+		return "", &translationSetupError{
+			message: err.Error(),
+			model:   true,
+			field:   "offlineModel",
+		}
+	}
+	return bin, nil
+
 }
 
 // storeCredentials merges what was typed into the stored keys: a blank
@@ -278,14 +386,50 @@ func (v *settingsWindow) translateSettings(c *ui.Context) {
 			v.keyField(c, provider, field)
 		}
 		if provider == translate.OpenAI {
+			field("快捷预设（本机高质量离线大模型，免密钥）", func() {
+				ui.Row(c).Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
+					if ui.Button(c.Key("preset-ollama"), "Ollama 本机").Height(26).FontSize(12).Padding(0, 10).Disabled(v.saving || v.trModelsLoading).Clicked() {
+						v.applyLocalOpenAIPreset("http://127.0.0.1:11434/v1")
+					}
+					if ui.Button(c.Key("preset-lmstudio"), "LM Studio 本机").Height(26).FontSize(12).Padding(0, 10).Disabled(v.saving || v.trModelsLoading).Clicked() {
+						v.applyLocalOpenAIPreset("http://127.0.0.1:1234/v1")
+					}
+					probeLabel := "探测可用模型"
+					if v.trModelsLoading {
+						probeLabel = "探测中…"
+					}
+					if ui.Button(c.Key("probe-openai-models"), probeLabel).Height(26).FontSize(12).Padding(0, 10).Disabled(v.saving || v.trModelsLoading).Clicked() {
+						v.probeOpenAIModels()
+					}
+				})
+				if v.trModelsNote != "" {
+					noteColor := t.TextMuted
+					if strings.HasPrefix(v.trModelsNote, "探测失败：") {
+						noteColor = t.Danger
+					}
+					ui.Text(c, v.trModelsNote).FontSize(11).TextColor(noteColor).MaxLines(2)
+				}
+			})
 			field("接口地址", func() {
-				if ui.TextInput(c.Key("translate-base"), &v.draft.TranslateBaseURL).Label("接口地址").Placeholder("https://api.openai.com/v1").FillWidth().Disabled(v.saving).Invalid(v.fieldErrors["translateBaseURL"] != "").Changed() {
+				if ui.TextInput(c.Key("translate-base"), &v.draft.TranslateBaseURL).Label("接口地址").Placeholder("https://api.openai.com/v1 或 http://127.0.0.1:11434/v1").FillWidth().Disabled(v.saving).Invalid(v.fieldErrors["translateBaseURL"] != "").Changed() {
 					delete(v.fieldErrors, "translateBaseURL")
+					v.trModels = nil
+					v.trModelsNote = ""
 				}
 				v.fieldError(c, "translateBaseURL")
 			})
 			field("模型", func() {
-				if ui.TextInput(c.Key("translate-model"), &v.draft.TranslateModel).Label("模型").Placeholder("例如 gpt-4o-mini、deepseek-chat、qwen-plus").FillWidth().Disabled(v.saving).Invalid(v.fieldErrors["translateModel"] != "").Changed() {
+				if len(v.trModels) > 0 {
+					picked := v.draft.TranslateModel
+					if picked == "" {
+						picked = v.trModels[0]
+					}
+					if ui.Select(c.Key("translate-model-pick"), &picked, v.trModels).Label("选择已探测模型").Width(240).Disabled(v.saving).Changed() {
+						v.draft.TranslateModel = picked
+						delete(v.fieldErrors, "translateModel")
+					}
+				}
+				if ui.TextInput(c.Key("translate-model"), &v.draft.TranslateModel).Label("模型").Placeholder("例如 qwen2.5:1.5b、gemma3:1b、gpt-4o-mini").FillWidth().Disabled(v.saving).Invalid(v.fieldErrors["translateModel"] != "").Changed() {
 					delete(v.fieldErrors, "translateModel")
 				}
 				v.fieldError(c, "translateModel")
@@ -368,11 +512,63 @@ func (v *settingsWindow) testTranslation() {
 	})
 }
 
+func (v *settingsWindow) applyLocalOpenAIPreset(baseURL string) {
+	v.draft.TranslateBaseURL = baseURL
+	delete(v.fieldErrors, "translateBaseURL")
+	delete(v.fieldErrors, "translateKey")
+	v.trResult = ""
+	v.probeOpenAIModels()
+}
+
+var listOpenAIModels = func(ctx context.Context, baseURL, key string) ([]string, error) {
+	return translate.ListOpenAIModels(ctx, nil, baseURL, key)
+}
+
+func (v *settingsWindow) probeOpenAIModels() {
+	if v.trModelsLoading || v.saving {
+		return
+	}
+	baseURL := strings.TrimSpace(v.draft.TranslateBaseURL)
+	enteredKey := strings.TrimSpace(v.trKey)
+	v.trModelsLoading = true
+	v.trModelsNote = ""
+	v.app.worker(func() {
+		ctx, cancel := context.WithTimeout(v.ctx, 8*time.Second)
+		defer cancel()
+		key := enteredKey
+		if key == "" && !translationurl.IsLocal(baseURL) {
+			if creds, err := loadCredentials(translate.OpenAI); err == nil {
+				key = creds.Key
+			}
+		}
+		models, err := listOpenAIModels(ctx, baseURL, key)
+		v.later(func() {
+			v.trModelsLoading = false
+			if strings.TrimSpace(v.draft.TranslateBaseURL) != baseURL {
+				return
+			}
+			if err != nil {
+				v.trModels = nil
+				v.trModelsNote = "探测失败：" + err.Error()
+				return
+			}
+			v.trModels = models
+			if strings.TrimSpace(v.draft.TranslateModel) == "" && len(models) > 0 {
+				v.draft.TranslateModel = models[0]
+				delete(v.fieldErrors, "translateModel")
+			}
+			v.trModelsNote = fmt.Sprintf("已发现 %d 个模型，可在下方直接选择。", len(models))
+		})
+	})
+}
+
 func (v *settingsWindow) keyField(c *ui.Context, provider translate.Provider, field func(string, func())) {
 	keyLabel := map[translate.Provider]string{translate.DeepL: "API Key", translate.Baidu: "密钥", translate.Tencent: "SecretKey", translate.OpenAI: "API Key"}[provider]
 	field(keyLabel, func() {
 		placeholder := "粘贴" + keyLabel
-		if v.trStored[string(provider)] {
+		if provider == translate.OpenAI && translationurl.IsLocal(v.draft.TranslateBaseURL) {
+			placeholder = "本机服务（如 Ollama / LM Studio）可留空"
+		} else if v.trStored[string(provider)] {
 			placeholder = "已保存，留空不修改"
 		}
 		if ui.TextInput(c.Key("translate-key"), &v.trKey).Password().Label(keyLabel).Placeholder(placeholder).FillWidth().Disabled(v.saving).Invalid(v.fieldErrors["translateKey"] != "").Changed() {
@@ -395,114 +591,3 @@ type modelState struct {
 // offlineModels lists the downloadable models with what can be done to
 // each. Nothing downloads until the user clicks; closing settings cancels
 // a download and keeps no partial file.
-func (v *settingsWindow) offlineModels(c *ui.Context) {
-	t := c.Theme()
-	if v.models == nil {
-		v.models = map[string]*modelState{}
-		for _, m := range translate.Models {
-			v.models[m.Direction] = &modelState{}
-		}
-		v.app.worker(func() {
-			root, err := modelsRoot()
-			installed := map[string]bool{}
-			for _, m := range translate.Models {
-				installed[m.Direction] = err == nil && translate.Installed(root, m)
-			}
-			v.later(func() {
-				for direction, ok := range installed {
-					v.models[direction].installed = ok
-				}
-			})
-		})
-	}
-	ui.Text(c, "在本机翻译，不联网。模型按需下载，下载时校验完整性；中英互译各一个方向，可只下载需要的。").FontSize(12).TextColor(t.TextMuted).MaxLines(3)
-	ui.Column(c.Key("offline-models")).FillWidth().Gap(6).Padding(10).Radius(8).Background(t.Background).Border(1, t.Border).Children(func() {
-		for _, m := range translate.Models {
-			state := v.models[m.Direction]
-			ui.Row(c.Key("model-" + m.Direction)).FillWidth().Gap(10).AlignItems(ui.Center).MinHeight(32).Children(func() {
-				ui.Text(c, m.Label).FontWeight(600).Width(56)
-				status := fmt.Sprintf("约 %d MB · 未下载", m.Size()>>20)
-				color := t.TextMuted
-				switch {
-				case state.downloading:
-					status = fmt.Sprintf("下载中 %d%%", state.percent)
-				case state.installed:
-					status = fmt.Sprintf("约 %d MB · 已安装", m.Size()>>20)
-				case state.err != "":
-					status, color = state.err, t.Danger
-				}
-				ui.Text(c, status).FontSize(12).TextColor(color).MaxLines(2).Grow(1).MinWidth(0).Selectable()
-				switch {
-				case state.downloading:
-					ui.Progress(c, float64(state.percent)/100).Width(90)
-					if ui.Button(c.Key("model-cancel-"+m.Direction), "取消").Clicked() && state.cancel != nil {
-						state.cancel()
-					}
-				case state.installed:
-					if ui.Button(c.Key("model-remove-"+m.Direction), "删除").Clicked() {
-						v.removeModel(m)
-					}
-				default:
-					if ui.Button(c.Key("model-download-"+m.Direction), "下载").Clicked() {
-						v.downloadModel(m)
-					}
-				}
-			})
-		}
-	})
-}
-
-// downloadModels runs model downloads; tests replace it.
-var downloadModel = func(ctx context.Context, m translate.Model, progress func(done, total int64)) error {
-	root, err := modelsRoot()
-	if err != nil {
-		return err
-	}
-	return translate.Download(ctx, nil, root, m, progress)
-}
-
-func (v *settingsWindow) downloadModel(m translate.Model) {
-	state := v.models[m.Direction]
-	ctx, cancel := context.WithCancel(v.ctx)
-	state.downloading, state.percent, state.cancel, state.err = true, 0, cancel, ""
-	v.app.worker(func() {
-		shown := -1
-		err := downloadModel(ctx, m, func(done, total int64) {
-			// Only whole percents reach the window.
-			if percent := int(done * 100 / max(1, total)); percent != shown {
-				shown = percent
-				v.later(func() { state.percent = percent })
-			}
-		})
-		cancel()
-		v.later(func() {
-			state.downloading, state.cancel = false, nil
-			switch {
-			case err == nil:
-				state.installed = true
-				delete(v.fieldErrors, "offlineModel")
-			case errors.Is(err, context.Canceled):
-				state.err = ""
-			default:
-				state.err = err.Error()
-			}
-		})
-	})
-}
-
-func (v *settingsWindow) removeModel(m translate.Model) {
-	state := v.models[m.Direction]
-	v.app.worker(func() {
-		root, err := modelsRoot()
-		if err == nil {
-			err = translate.RemoveContext(v.ctx, root, m)
-		}
-		v.later(func() {
-			if err != nil {
-				state.err = "删除失败：" + err.Error()
-				return
-			}
-			state.installed = false
-		})
-	})
-}
