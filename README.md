@@ -8,7 +8,7 @@
 
 基于 **Go + MyGo 原生 UI** 与 **零第三方依赖的 Rust 原生 ONNX 推理引擎** 构建，支持 **Windows、Linux 与 macOS**。一次框选即可完成复制、保存、标注、钉图、长截图、录屏、取字、提表格或翻译；每张图片独立开窗，关闭即销毁，全部窗口空闲后自动回收内存。
 
-[下载最新版](https://github.com/wildalley/framely/releases/latest) · [更新日志](CHANGELOG.md) · [发布说明](docs/releases/v0.7.0.md) · [开发说明](docs/NATIVE.md) · [问题反馈](https://github.com/wildalley/framely/issues)
+[下载最新版](https://github.com/wildalley/framely/releases/latest) · [更新日志](CHANGELOG.md) · [发布说明](docs/releases/v0.8.0.md) · [开发说明](docs/NATIVE.md) · [问题反馈](https://github.com/wildalley/framely/issues)
 
 ![Framely 原生截图编辑器](docs/images/framely.png)
 
@@ -22,23 +22,23 @@
 | **无边框钉图** | 置顶悬停显示，支持拖动、滚轮缩放、`Ctrl/Cmd/Alt+滚轮` 调节不透明度（20%–100%）、鼠标穿透（托盘一键恢复）与双击返回编辑。 |
 | **滚动长截图** | Windows / Linux 统一支持透明选区边框、贴边悬浮玻璃控制条与独立实时预览卡，支持自动/手动滚动拼接、动态固定侧栏去重、暂停、撤回与完成。 |
 | **区域录屏与 GIF** | 沿用截图或上次区域，支持 30/60 fps MP4、720p–4K、无/3/5 秒倒计时、暂停/继续与带画面预览的双端时间轴剪辑导出 GIF；Windows 与 Linux 支持录制系统声与麦克风及录制中实时开关麦克风（macOS 当前仅录画面）。 |
-| **离线取字与表格导出** | 内置中英文 PP-OCRv6 模型，支持选词/单字/拖动扫选复制；自动识别框线与无框线表格，支持单元格编辑与导出标准 Excel（`.xlsx`）、CSV、TSV、Markdown。 |
-| **离线与在线翻译** | 支持按需下载本机离线中英模型（OPUS-MT），或配置 DeepL、百度、腾讯、OpenAI 兼容接口（仅发送识别文字，不上传图片）。 |
+| **离线取字与表格导出** | 内置中英文 PP-OCRv6 模型，支持选词/单字/拖动扫选复制；识别有框线和无框线表格，重建横向及纵向合并单元格，支持单元格编辑与导出标准 Excel（`.xlsx`）、CSV、TSV、Markdown。 |
+| **离线与在线翻译** | 可按需下载轻量离线模型（OPUS-MT、NLLB），也可使用本地 GGUF 模型（需另装兼容推理引擎），或配置 DeepL、百度、腾讯、OpenAI 兼容接口（仅发送识别文字，不上传图片）。 |
 
 ## 下载与安装
 
-当前版本为 **v0.7.0**。发行包已内置屏幕采集、录屏与离线 OCR 组件，无需额外安装 Go、Python 或 FFmpeg（离线翻译模型在设置中按需下载）。
+当前版本为 **v0.8.0**。发行包已内置屏幕采集、录屏与离线 OCR 组件，无需额外安装 Go、Python 或 FFmpeg（离线翻译模型在设置中按需下载）。
 
 从 [GitHub Releases](https://github.com/wildalley/framely/releases/latest) 下载对应平台附件（发布页附 `SHA256SUMS`）：
 
 | 平台 | 安装包 |
 | --- | --- |
-| Windows x64 | `framely-0.7.0-windows-amd64-setup.exe` / `framely-0.7.0-windows-amd64-portable.zip` |
-| macOS 15+ (Apple Silicon) | `framely-0.7.0-darwin-arm64.dmg` |
-| macOS 15+ (Intel) | `framely-0.7.0-darwin-amd64.dmg` |
-| Ubuntu / Debian x64 | `framely-0.7.0-linux-amd64.deb`（`sudo apt install ./framely-0.7.0-linux-amd64.deb`） |
-| Arch Linux x64 | `framely-0.7.0-1-x86_64.pkg.tar.zst`（`sudo pacman -U ./framely-0.7.0-1-x86_64.pkg.tar.zst`） |
-| 其他 Linux x64 | `framely-0.7.0-linux-amd64-portable.tar.gz`（解压后执行 `./install.sh`） |
+| Windows x64 | `framely-0.8.0-windows-amd64-setup.exe` / `framely-0.8.0-windows-amd64-portable.zip` |
+| macOS 15+ (Apple Silicon) | `framely-0.8.0-darwin-arm64.dmg` |
+| macOS 15+ (Intel) | `framely-0.8.0-darwin-amd64.dmg` |
+| Ubuntu / Debian x64 | `framely-0.8.0-linux-amd64.deb`（`sudo apt install ./framely-0.8.0-linux-amd64.deb`） |
+| Arch Linux x64 | `framely-0.8.0-1-x86_64.pkg.tar.zst`（`sudo pacman -U ./framely-0.8.0-1-x86_64.pkg.tar.zst`） |
+| 其他 Linux x64 | `framely-0.8.0-linux-amd64-portable.tar.gz`（解压后执行 `./install.sh`） |
 
 > 升级前请先从托盘选择「退出 Framely」，再安装并启动新版。应用内置**非强制 GitHub 自动更新检查**，发现新版时可在设置中查看更新日志、忽略该版本，或直接下载并通过 `SHA256SUMS` 校验当前平台安装包（可在「设置 → 常规」关闭）。
 
